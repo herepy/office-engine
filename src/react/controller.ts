@@ -10,6 +10,7 @@ import { formatCommand } from './edit/format-values'
 import type { FileKind } from '../core/worker/protocol'
 import { stepZoom, type Zoom } from './common/ZoomControl'
 import { useLatest } from './common/hooks'
+import type { SelectionContext, ViewState } from './selection'
 
 /** an entry of the outline: a document's heading, a workbook's sheet, a presentation's slide */
 export interface OutlineItem {
@@ -50,6 +51,8 @@ export interface ViewerState {
   status: string
   /** the formatting at the selection while editing (document text, the active cell, slide text being edited), else null */
   format: TextFormat | null
+  /** the selection in the document, as a host can use it (null when there is none, or the file has no such context) */
+  selection: SelectionContext | null
   /**
    * a spreadsheet formula being typed can take a cell reference here (`=SUM(`): a sheet tab clicked now keeps the
    * edit open on the other sheet, for a reference to it, and must not take the focus from the grid
@@ -101,6 +104,12 @@ export interface ViewCommands {
   redo?(): void
   present?(): void
   format?(cmd: FormatCommand): void
+  /** the selection as the view has it now; null when it is outside the document */
+  selectionContext?(): SelectionContext | null
+  /** the place the view shows now */
+  viewState?(): ViewState | null
+  /** puts the view at a place (once its layout is ready); a state of another kind does nothing */
+  restoreViewState?(state: ViewState): void
 }
 
 /** commands the viewer runs */
@@ -111,13 +120,13 @@ export interface ViewerCommands {
   toggleComments(open?: boolean): void
 }
 
-type ViewState = Pick<ViewerState, 'canUndo' | 'canRedo' | 'zoom' | 'page' | 'outline' | 'status' | 'format' | 'pointing'>
-type ViewerPublication = Omit<ViewerState, keyof ViewState | 'rev'>
+type ViewPublication = Pick<ViewerState, 'canUndo' | 'canRedo' | 'zoom' | 'page' | 'outline' | 'status' | 'format' | 'selection' | 'pointing'>
+type ViewerPublication = Omit<ViewerState, keyof ViewPublication | 'rev'>
 
 /** Internal, document-scoped publication and command registration. Never part of the host API. */
 export interface ViewController {
   activate(): () => void
-  update(state: Partial<ViewState>): void
+  update(state: Partial<ViewPublication>): void
   attachView(commands: ViewCommands): () => void
   publishFormat(commands: ViewCommands, format: TextFormat | null): void
   readonly observed: boolean
@@ -125,7 +134,7 @@ export interface ViewController {
 }
 
 /** the view's part of the state, cleared when a view goes */
-const VIEW_STATE = { canUndo: false, canRedo: false, zoom: null, page: null, outline: null, status: '', format: null, pointing: false } as const
+const VIEW_STATE = { canUndo: false, canRedo: false, zoom: null, page: null, outline: null, status: '', format: null, selection: null, pointing: false } as const
 
 /** the viewer's part of the state, cleared when the viewer goes, so a controller that outlives it shows no document */
 const VIEWER_STATE = { kind: null, loading: false, editing: false, canEdit: false, dirty: false, saving: false } as const
@@ -146,6 +155,7 @@ export class InternalViewerController {
   private state: ViewerState = EMPTY
   private subs = new Set<() => void>()
   private watchers = new Set<() => void>()
+  private selectionWatchers = new Set<(selection: SelectionContext | null) => void>()
   private view: ViewCommands | null = null
   private viewer: ViewerCommands | null = null
   private owner: object | null = null
@@ -171,6 +181,14 @@ export class InternalViewerController {
     this.watchers.add(fn)
     return () => {
       this.watchers.delete(fn)
+    }
+  }
+
+  /** @internal calls `fn` whenever the selection the view publishes changes (host callback plumbing) */
+  watchSelection(fn: (selection: SelectionContext | null) => void): () => void {
+    this.selectionWatchers.add(fn)
+    return () => {
+      this.selectionWatchers.delete(fn)
     }
   }
 
@@ -243,6 +261,22 @@ export class InternalViewerController {
     this.viewer?.toggleComments(open)
   }
 
+  /** the selection as a host can use it; null when nothing is selected or the file has no such context */
+  getSelectionContext = (): SelectionContext | null => {
+    return this.view?.selectionContext?.() ?? this.state.selection
+  }
+
+  /** the place the document is shown at; null before a view that knows it is mounted */
+  getViewState = (): ViewState | null => {
+    return this.view?.viewState?.() ?? null
+  }
+
+  /** puts the document back at a place, once its layout is ready; a state of another kind does nothing */
+  restoreViewState = (state: ViewState): void => {
+    if (!state) return
+    this.view?.restoreViewState?.(state)
+  }
+
   private zoomStep(dir: 1 | -1) {
     const z = this.state.zoom
     const next = z && stepZoom(z.effective, dir)
@@ -261,8 +295,10 @@ export class InternalViewerController {
       }
     }
     if (!changed) return
+    const selectionChanged = 'selection' in p && !same(this.state.selection, p.selection)
     this.state = { ...this.state, ...p, rev: this.state.rev + 1 }
     for (const fn of this.subs) fn()
+    if (selectionChanged) for (const fn of this.selectionWatchers) fn(this.state.selection)
   }
 
   /** A viewer claims ownership when it mounts, before any async document can finish loading.
@@ -289,6 +325,12 @@ export class InternalViewerController {
       },
       update: (state: Partial<ViewerPublication>) => {
         if (owns()) this.update(state)
+      },
+      /** the host viewer follows the selection of the document it owns */
+      watchSelection: (fn: (selection: SelectionContext | null) => void) => {
+        return this.watchSelection((selection) => {
+          if (owns()) fn(selection)
+        })
       },
       createView: (): ViewController => {
         const viewOwner = {}
@@ -328,7 +370,8 @@ export class InternalViewerController {
 /** Host API; publishing and lifecycle methods belong to the engine. */
 export type ViewerController = { readonly [controllerBrand]: true } & Pick<InternalViewerController,
   'subscribe' | 'snapshot' | 'setEditing' | 'save' | 'undo' | 'redo' | 'setZoom' | 'zoomIn' | 'zoomOut' |
-  'goto' | 'gotoPage' | 'present' | 'format' | 'print' | 'fileAction' | 'toggleComments'>
+  'goto' | 'gotoPage' | 'present' | 'format' | 'print' | 'fileAction' | 'toggleComments' |
+  'getSelectionContext' | 'getViewState' | 'restoreViewState'>
 
 export const createViewerController = (): ViewerController => new InternalViewerController()
 /** @internal controllers supplied to viewers originate from createViewerController(). */
@@ -356,7 +399,18 @@ export function useViewCommands(ctl: ViewController | null, commands: ViewComman
   const latest = useLatest(commands)
   const registration = useMemo(() => {
     const call = <K extends keyof ViewCommands>(k: K) => ((...a: unknown[]) => (latest.current[k] as ((...x: unknown[]) => void) | undefined)?.(...a)) as ViewCommands[K]
-    const view = { setZoom: call('setZoom'), goto: call('goto'), gotoPage: call('gotoPage'), undo: call('undo'), redo: call('redo'), present: call('present'), format: call('format') }
+    const view = {
+      setZoom: call('setZoom'),
+      goto: call('goto'),
+      gotoPage: call('gotoPage'),
+      undo: call('undo'),
+      redo: call('redo'),
+      present: call('present'),
+      format: call('format'),
+      selectionContext: call('selectionContext'),
+      viewState: call('viewState'),
+      restoreViewState: call('restoreViewState'),
+    }
     return { view, publishFormat: (format: TextFormat | null) => ctl?.publishFormat(view, format) }
   }, [ctl, latest])
   useEffect(() => ctl?.attachView(registration.view), [ctl, registration])

@@ -9,6 +9,7 @@ import { ConfirmDialog, PromptDialog, Toast } from './common/Dialog'
 import { download, Icon, IconsProvider, type Icons } from './edit/Toolbar'
 import { UIComponentsProvider, type UIComponents } from './ui'
 import { createViewerController, internalController, type ViewerController } from './controller'
+import type { SelectionContext, ViewState } from './selection'
 import { DetailsDialog } from './file/DetailsDialog'
 import { FileMenu, useFileActions, type FileMenuItem } from './file/FileMenu'
 import { importFile, type Imported } from './file/importFile'
@@ -106,6 +107,20 @@ export interface DocViewerProps {
   onSave?: (file: Blob, name: string) => void | Promise<void>
   /** Called when the document gets / loses unsaved changes. */
   onDirtyChange?: (dirty: boolean) => void
+  /**
+   * The selection in the document (text, a spreadsheet range, a slide's shape), as the host can use it.
+   * Called with null when the selection goes outside the document or collapses.
+   */
+  onSelectionContextChange?: (context: SelectionContext | null) => void
+  /** The place the document is shown at (page / slide / sheet and offset, zoom), as it scrolls and zooms. */
+  onViewStateChange?: (state: ViewState) => void
+  /** Where to show the document once it is laid out (a place kept before another source was opened). */
+  initialViewState?: ViewState | null
+  /**
+   * A new `src` keeps the view shown (page, slide, sheet, offset and zoom) until the new document is laid out,
+   * and puts it back there. Default true. A host still decides what to do while there are unsaved changes.
+   */
+  preserveViewOnSourceChange?: boolean
   /**
    * Real-time collaboration: everyone opening the same base document (`src`) with the same `room`
    * edits it together through the hub at `transport` (see src/collab).
@@ -216,6 +231,26 @@ function Viewer(props: DocViewerProps) {
   const ownCtl = useMemo(() => createViewerController(), [])
   const controller = internalController(props.controller ?? ownCtl)
   const ctl = useMemo(() => controller.createBinding(), [controller])
+  const preserveView = props.preserveViewOnSourceChange ?? true
+  const onSelectionRef = useRef(props.onSelectionContextChange)
+  onSelectionRef.current = props.onSelectionContextChange
+  const onViewStateRef = useRef(props.onViewStateChange)
+  onViewStateRef.current = props.onViewStateChange
+  /** the last place the view published, for a source change that arrives before the view reports again */
+  const lastView = useRef<ViewState | null>(null)
+  /** the place to put back once the next document is laid out */
+  const pendingView = useRef<ViewState | null>(null)
+  const reportViewState = useCallback((state: ViewState) => {
+    lastView.current = state
+    onViewStateRef.current?.(state)
+  }, [])
+  useEffect(() => {
+    const off = ctl.watchSelection((selection) => onSelectionRef.current?.(selection))
+    return () => {
+      off()
+      onSelectionRef.current?.(null)
+    }
+  }, [ctl])
   const root = useThemeRoot(theme, style)
   const fonts = useHostFonts(props.fonts, onError)
   const { allowEdit = true, allowSave = true, allowDownload = true, fileMenu = true, allowOpen = true, captureSelectAll = true, onSave, onDirtyChange } = props
@@ -241,7 +276,11 @@ function Viewer(props: DocViewerProps) {
   // the name is part of what is loaded: Rename only changes what is shown and saved
   // a preview of the edited source keeps the one shown until it is ready
   // (the host's language hint is for its own file, not one opened from the File menu)
-  const { client, error, loading, progress } = useDocument(opened ? opened.src : src, { name: loadName, headers, credentials, worker, language: opened ? undefined : props.language }, !!opened?.live)
+  const { client, error, loading, progress } = useDocument(
+    opened ? opened.src : src,
+    { name: loadName, headers, credentials, worker, language: opened ? undefined : props.language },
+    !!opened?.live || preserveView,
+  )
   // Save ownership follows the document, including a source change before its client is ready.
   const saveSession = useMemo(() => ({ live: true, saving: false, revision: 0 }), [client, src, opened])
   useEffect(() => {
@@ -252,6 +291,31 @@ function Viewer(props: DocViewerProps) {
     }
   }, [saveSession])
   const viewCtl = useMemo(() => ctl.createView(), [ctl, client])
+  // A source change: the view that is still shown reports where it is, for the new document to be put there.
+  const prevSrc = useRef(src)
+  useEffect(() => {
+    if (prevSrc.current === src) return
+    prevSrc.current = src
+    if (!preserveView) {
+      pendingView.current = null
+      return
+    }
+    pendingView.current = controller.getViewState() ?? lastView.current
+    onSelectionRef.current?.(null)
+  }, [src, preserveView, controller])
+  // The first document starts where the host says; each new one where the one before it was.
+  const initialApplied = useRef(false)
+  const appliedClient = useRef(0)
+  useEffect(() => {
+    if (!client) return
+    const key = clientKey(client)
+    if (appliedClient.current === key) return
+    appliedClient.current = key
+    const state = pendingView.current ?? (initialApplied.current ? null : props.initialViewState ?? null)
+    pendingView.current = null
+    initialApplied.current = true
+    if (state) controller.restoreViewState(state)
+  }, [client, controller, props.initialViewState])
   const docName = renamed ?? loadName
   // a PDF file: shown as it is, view only (nothing in it is edited, commented on or shared live)
   const isPdf = client?.kind === 'pdf'
@@ -483,8 +547,8 @@ function Viewer(props: DocViewerProps) {
   // next to its source, the document is a preview: it is edited through the source (a source file's code is edited as text)
   const docEditable = editing && canEdit && !codeShown && !isCode
   const api = useMemo<ViewerApi>(
-    () => ({ bar: barEl, editable: docEditable, setDirty: setDocDirty, save, canDownload: allowDownload, client, fileOps, selectAll, ctl: viewCtl, headless }),
-    [barEl, docEditable, setDocDirty, save, allowDownload, client, viewCtl, headless],
+    () => ({ bar: barEl, editable: docEditable, setDirty: setDocDirty, save, canDownload: allowDownload, client, fileOps, selectAll, ctl: viewCtl, reportViewState, headless }),
+    [barEl, docEditable, setDocDirty, save, allowDownload, client, viewCtl, reportViewState, headless],
   )
 
   const editSource = (text: string) => {

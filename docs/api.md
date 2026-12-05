@@ -139,10 +139,12 @@ function Viewer({ file }: { file: File }) {
 | `outline`            | `{ kind, items: [{ id, title, level, current }] }`: a document's headings, a workbook's visible sheets, a presentation's slides (titled by their title placeholder, else "Slide n"), a PDF file's bookmarks       |
 | `status`             | the status line ("Page 2 of 7 · 1,204 words", "Slide 3 of 12", "200 rows × 8 cols")                                                                                                                               |
 | `format`             | while editing, the formatting at the selection (`TextFormat`, below), retained while using focused host controls; `null` without a valid target, while viewing, and in a presentation unless text is being edited |
+| `selection`          | the selection in the document (`SelectionContext`, below); `null` when there is none |
 
 Commands: `setEditing(on)`, `save()`, `undo()`, `redo()`, `zoomIn()`, `zoomOut()`, `setZoom('fit' | number)`,
 `goto(outlineId)`, `gotoPage(n)`, `present()` (a slideshow from the slide in view), `print()`, `fileAction(id)` (a File menu
-action: `pdf`, `html`, `text:md`, `details`, `rename`…), `toggleComments(open?)`, `format(command)` (below). A command the
+action: `pdf`, `html`, `text:md`, `details`, `rename`…), `toggleComments(open?)`, `format(command)` (below),
+`getSelectionContext()`, `getViewState()` and `restoreViewState(state)` (below). A command the
 open document has no use for does nothing. `subscribe(fn)` returns its unsubscribe; `snapshot()` the current state;
 `useViewerState(ctl)` is the state in React. Without `react`, `mount()` returns the controller (`mounted.controller`), and
 `<office-viewer headless>` has it as `element.controller`. Keep a subscription active to receive the complete DOCX
@@ -238,6 +240,66 @@ They render through the same components, icons, texts and design tokens as the b
 `OfficeUIProvider` supplies the components, icons and strings to both the controls and the viewer. An element with `useThemeRoot()`'s class and style supplies the tokens. Give a
 container of controls `{ host: true }`: it is sized by them, and their popups (the size list, the overflow menu) show
 beyond it, above the viewer.
+
+#### Selection context
+
+```tsx
+const [selection, setSelection] = React.useState<SelectionContext | null>(null)
+<DocViewer src={file} controller={ctl} onSelectionContextChange={setSelection} />
+// or, just before using it: const now = ctl.getSelectionContext()
+```
+
+`SelectionContext` is one of:
+
+- `DocxTextSelection`: `text`, `pageIndexes` (0 based), `paragraphIds`, `runs` (`pageIndex`, `runIndex`, optional `paragraphId`).
+- `XlsxRangeSelection`: `sheetIndex`, `sheetName`, `range` (`r0/c0/r1/c1`, 0 based), `activeCell` (`row`, `column`), `cells`
+  (`row`, `column`, `address`, optional `value`, `formula`, `displayText`).
+- `PptxTextSelection`: `text`, `slideIndexes`, `shapeIds`, `runs` (`slideIndex`, `runIndex`, optional `shapeId`).
+- `PptxElementSelection`: `slideIndex`, `elementIndex`, `elementType`, optional `shapeId`, `name`, `text`, `bounds`.
+
+A viewer built from a file of another format (Word 97–2003 `.doc`, Excel `.xls`, PowerPoint `.ppt`, RTF, OpenDocument,
+CSV…) reports the OOXML view it opened as (`format: 'docx' | 'xlsx' | 'pptx'`) and, when converted, the file it came from:
+
+```ts
+if (selection?.format === 'docx' && selection.sourceFormat === 'doc') {
+  // a Word 97 document, shown by the DOCX view
+}
+```
+
+Limits: text 65,536 characters, runs 1,024, spreadsheet cells 2,000. A context over a limit keeps its structure,
+sets `truncated: true` (`truncationReasons` for documents) and never throws. Selection is independent of edit mode;
+DOCX and PPTX text selections use the DOM in both, XLSX uses the grid's own selection.
+
+#### View state
+
+```tsx
+<DocViewer
+  src={file}
+  controller={ctl}
+  initialViewState={saved}
+  onViewStateChange={(state) => { saved = state }}
+  preserveViewOnSourceChange // default true
+/>
+```
+
+`ViewState` is one of:
+
+```ts
+{ kind: 'docx'; page: number; offsetY: number; scale: number }
+{ kind: 'pptx'; slide: number; offsetY: number; scale: number }
+{ kind: 'xlsx'; sheet: number; row: number; column: number; offsetX: number; offsetY: number }
+```
+
+`page`, `slide`, `sheet`, `row` and `column` are 0 based. `offsetY` / `offsetX` are CSS pixels into the top page, slide
+or cell. A spreadsheet state names the first cell of the scrolling part of the view, not a raw `scrollTop`: row heights
+and column widths can change between files, so the cell and its offset are what is kept.
+
+- `ctl.getViewState()` reads the place now; `ctl.restoreViewState(state)` puts the view there once its layout is ready.
+- `initialViewState` applies once, to the first document that opens.
+- With `preserveViewOnSourceChange` (default `true`), a new `src` keeps the old view until the new document is laid out,
+  then restores the place. `false` restores the previous behavior (the loading view).
+- A state of another kind is ignored; restore errors do not reach the UI. Unsaved changes are the host's decision:
+  do not replace `src` while `onDirtyChange(true)` is in effect.
 
 ### Comments
 
@@ -554,7 +616,7 @@ const pdfjs = async () => {
 </script>
 ```
 
-`<office-viewer>`: attributes `headless`, `src`, `name`, `language` (a source file's, as the prop), `editable`, `toolbar="false"`, `thumbnails="false"`, `save="false"`, `download="false"`, `file-menu="false"`, `open="false"`, `capture-select-all="false"`, `theme="dark"` (or `"auto"`), `locale="de-DE"` (number/date formatting and numeric input), `collab` / `room` / `user` / `base` (real-time collaboration; `user` also writes the comments), `comments="false"`, `fonts` (a JSON list of `FontSource` with URLs: `fonts='[{"family":"Carlito","src":"/fonts/Carlito-Regular.ttf"}]'`), `pdfjs` (the address of pdf.js's module file: `pdfjs="/static/pdfjs/build/pdf.min.mjs"`, see [PDF files](#pdf-files)); properties `.file = File`, `.icons` (map or resolver, as `icons` above) `.strings = { … }` (see [UI texts](#ui-texts)) `.fonts` (as `fonts` above, bytes too; it wins over the attribute) and `.pdfjs` (as `pdfjs` above; it wins over the attribute), and `.controller` (see [headless mode](#headless-mode)); events `load`, `error`, `comment` (`detail`: a `CommentEvent`).
+`<office-viewer>`: attributes `headless`, `src`, `name`, `language` (a source file's, as the prop), `editable`, `toolbar="false"`, `thumbnails="false"`, `save="false"`, `download="false"`, `file-menu="false"`, `open="false"`, `capture-select-all="false"`, `theme="dark"` (or `"auto"`), `locale="de-DE"` (number/date formatting and numeric input), `collab` / `room` / `user` / `base` (real-time collaboration; `user` also writes the comments), `comments="false"`, `fonts` (a JSON list of `FontSource` with URLs: `fonts='[{"family":"Carlito","src":"/fonts/Carlito-Regular.ttf"}]'`), `pdfjs` (the address of pdf.js's module file: `pdfjs="/static/pdfjs/build/pdf.min.mjs"`, see [PDF files](#pdf-files)); properties `.file = File`, `.icons` (map or resolver, as `icons` above) `.strings = { … }` (see [UI texts](#ui-texts)) `.fonts` (as `fonts` above, bytes too; it wins over the attribute) and `.pdfjs` (as `pdfjs` above; it wins over the attribute), and `.controller` (see [headless mode](#headless-mode)); events `load`, `error`, `comment` (`detail`: a `CommentEvent`), `selection` (`detail`: a `SelectionContext` or `null`) and `viewstate` (`detail`: a `ViewState`).
 
 ## Core API (no React)
 

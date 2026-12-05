@@ -12,6 +12,8 @@ import { getPeers, publishLocal, subscribePeers, getLocalHistory, subscribeLocal
 import { claimFocus, useForceUpdate, useScroll, useSize } from '../common/hooks'
 import { useFileOps, useViewer, useSelectAll } from '../common/Slots'
 import { useViewCommands, type TextFormat } from '../controller'
+import type { SelectionContext, ViewState } from '../selection'
+import { clippedRange, xlsxSelectionBase, xlsxSelectionCells } from './selection'
 import { cellFormat, cellPatch, marksAfter } from '../edit/format'
 import { Status } from '../common/Status'
 import { ContextMenu, MOD, type MenuItem } from '../common/ContextMenu'
@@ -86,6 +88,8 @@ class SheetState {
   /** view state kept while another sheet is shown */
   sel?: Selection
   scrollPos?: { x: number; y: number }
+  /** a place to put back once this sheet is read (cell + offset), from `restoreViewState` */
+  pendingView?: { row: number; column: number; offsetX: number; offsetY: number }
   /** a cell to select and scroll to (a comment shown from the panel); `n` changes every time */
   goto?: { r: number; c: number; n: number }
 }
@@ -895,6 +899,11 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
     setLinkOff(false)
   }, [act.r, act.c])
   const dragging = useRef(false)
+  /** the context a host reads now; the worker's values replace it when they arrive */
+  const selectionRef = useRef<SelectionContext | null>(null)
+  const selectionSeq = useRef(0)
+  const reportedView = useRef('')
+  const [restoreTick, setRestoreTick] = useState(0)
   const editRef = useRef<HTMLTextAreaElement>(null)
   const hlRef = useRef<HTMLDivElement>(null)
   const fxRef = useRef<HTMLTextAreaElement>(null)
@@ -1072,6 +1081,35 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
   selRef.current = rect
   // collaboration: share the selection, show the collaborators' ones
   useEffect(() => publishLocal(client, { sheet, range: rect, ar: sel.ar, ac: sel.ac }), [client, sheet, rect.r0, rect.c0, rect.r1, rect.c1, sel.ar, sel.ac]) // eslint-disable-line react-hooks/exhaustive-deps
+  // the selection a host reads: every source (mouse, keys, whole columns, merges, a sheet switch) ends in `sel`
+  useEffect(() => {
+    const base = xlsxSelectionBase({
+      sheetIndex: sheet,
+      sheetName: meta.sheets[sheet]?.name ?? '',
+      sourceFormat: client.info?.converted,
+      range: rect,
+      activeCell: { row: act.r, column: act.c },
+    })
+    selectionRef.current = base
+    viewer.ctl?.update({ selection: base })
+    const seq = ++selectionSeq.current
+    if (!s.done) return
+    const capped = clippedRange(rect, s.rows, s.cols)
+    const ready = capped.truncated ? { ...base, truncated: true } : base
+    if (capped.truncated) {
+      selectionRef.current = ready
+      viewer.ctl?.update({ selection: ready })
+    }
+    client.call('xlsx.copy', sheet, capped.range).then(
+      (clip) => {
+        if (seq !== selectionSeq.current) return
+        const context = { ...ready, cells: xlsxSelectionCells(capped.range, clip) }
+        selectionRef.current = context
+        viewer.ctl?.update({ selection: context })
+      },
+      () => {},
+    )
+  }, [client, sheet, meta.sheets, sel.ar, sel.ac, sel.fr, sel.fc, rect.r0, rect.c0, rect.r1, rect.c1, act.r, act.c, s.done, s.rows, s.cols, viewer.ctl])
   const peers = useSyncExternalStore(
     (fn) => subscribePeers(client, fn),
     () => getPeers(client),
@@ -1915,8 +1953,77 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
     const p = pendingFmt.current
     if (p && (p.sel !== selKey || (p.waiting === 0 && marks(p.fmt) === marks(cellFmt)))) pendingFmt.current = null
   }
+  /** the first cell of the scrolling part of the view, and how far into it */
+  const viewStateNow = (): ViewState | null => {
+    if (!s.done) return null
+    const row = rowAxis.index(mainOy)
+    const column = colAxis.index(mainOx)
+    return {
+      kind: 'xlsx',
+      sheet,
+      row,
+      column,
+      offsetX: Math.max(0, mainOx - colAxis.pos(column)),
+      offsetY: Math.max(0, mainOy - rowAxis.pos(row)),
+    }
+  }
+  /** puts the sheet where `restoreViewState` asked, once its rows and columns are there */
+  const applyPendingView = (): boolean => {
+    const place = s.pendingView
+    const el = scrollRef.current
+    if (!place || !s.done || !el) return false
+    const logicalY = Math.max(0, rowAxis.pos(place.row) + place.offsetY - frozenH)
+    el.scrollTop = maxLogicalY > 0 ? (Math.min(maxLogicalY, logicalY) / maxLogicalY) * maxScrollY : 0
+    el.scrollLeft = Math.max(0, colAxis.pos(place.column) + place.offsetX - frozenW)
+    s.pendingView = undefined
+    return true
+  }
+  useEffect(() => {
+    if (!s.pendingView) return
+    let raf = 0
+    let frames = 0
+    const tick = () => {
+      if (!s.pendingView) return
+      if (!applyPendingView() && ++frames < 120) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [sheet, s.done, s.rows, s.cols, size.w, size.h, frozen.rows, frozen.cols, restoreTick]) // eslint-disable-line react-hooks/exhaustive-deps
+  const restoreViewState = (state: ViewState) => {
+    if (state.kind !== 'xlsx') return
+    const target = meta.sheets[state.sheet]
+    if (!target || target.hidden) return
+    store.sheet(state.sheet).pendingView = {
+      row: Math.max(0, Math.floor(state.row)),
+      column: Math.max(0, Math.floor(state.column)),
+      offsetX: Math.max(0, state.offsetX),
+      offsetY: Math.max(0, state.offsetY),
+    }
+    if (state.sheet !== sheet) {
+      onSheet(state.sheet)
+      return
+    }
+    setRestoreTick((t) => t + 1)
+  }
+  // tell the host where the view is, once it rests
+  useEffect(() => {
+    if (!s.done) return
+    const id = setTimeout(() => {
+      const state = viewStateNow()
+      if (!state) return
+      const key = JSON.stringify(state)
+      if (key === reportedView.current) return
+      reportedView.current = key
+      viewer.reportViewState?.(state)
+    }, 80)
+    return () => clearTimeout(id)
+  }, [scroll.x, scroll.y, sheet, s.done, s.rows, s.cols, frozen.rows, frozen.cols, viewer.reportViewState]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const publishFormat = useViewCommands(viewer.ctl, {
     goto: gotoSheet,
+    selectionContext: () => selectionRef.current,
+    viewState: viewStateNow,
+    restoreViewState,
     undo: () => {
       pendingFmt.current = null
       if (editable) undo()

@@ -16,6 +16,19 @@ export { Icon, IconsProvider, ICON_NAMES, type DropOption, type IconName, type I
 export { OfficeUIProvider, UIComponentsProvider, type ButtonProps, type DialogAction, type DialogProps, type SelectProps, type ToastProps, type UIComponents } from './react/ui'
 export { StringsProvider, useStrings, resolveStrings, en, type Strings, type StringsOverride, type Locale } from './react/strings'
 export { type ViewerController, createViewerController, useViewerState, type FormatCommand, type TextFormat, type ViewerState, type ViewerOutline, type OutlineItem } from './react/controller'
+export {
+  MAX_SELECTION_TEXT,
+  MAX_SELECTION_RUNS,
+  MAX_SELECTION_CELLS,
+  type SelectionContext,
+  type DocxTextSelection,
+  type XlsxRangeSelection,
+  type PptxTextSelection,
+  type PptxElementSelection,
+  type SelectionRun,
+  type PptxSelectionRun,
+  type ViewState,
+} from './react/selection'
 export { FormatBar, OutlineList, SheetTabs, StatusText, ZoomBar } from './react/chrome'
 
 export { DocumentClient, setDefaultWorker, type OpenOptions } from './core/worker/client'
@@ -23,6 +36,7 @@ export type { DocSource } from './core/source'
 export type { FontSource } from './core/fonts'
 export type { DocKind } from './core/opc'
 export type { FileKind } from './core/worker/protocol'
+export type { LegacyFormat } from './core/legacy'
 export type * from './core/docx/types'
 export type * from './core/xlsx/types'
 export type { DrawingCorner, SheetDrawing } from './core/xlsx/drawings'

@@ -367,6 +367,7 @@ function ParaView({ p, ctx, pa, sp, from = 0, to, height }: { p: Paragraph; ctx:
       className={`${p.code !== undefined ? 'de-p de-code' : 'de-p'}${!last && p.ps.align === 'justify' ? ' de-just' : ''}`}
       style={style}
       data-pa={pa}
+      data-pid={p.pid}
       data-from={first ? undefined : from}
       data-to={to}
       data-tabs={tabs ? tabsAttr(p.ps.tabs) : undefined}

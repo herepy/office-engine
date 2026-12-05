@@ -9,6 +9,8 @@ import { useFileOps, useSelectAll, useViewer } from '../common/Slots'
 import { Status } from '../common/Status'
 import { ZoomControl, type Zoom } from '../common/ZoomControl'
 import { useViewCommands, useControllerObserved } from '../controller'
+import type { SelectionContext, ViewState } from '../selection'
+import { buildDocxSelection } from './selection'
 import { applyDocx, docxFormat } from '../edit/format'
 import { ContextMenu, MOD, type MenuItem } from '../common/ContextMenu'
 import { PromptDialog, Toast, type PromptSpec } from '../common/Dialog'
@@ -101,6 +103,12 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
   const scroll = useLongScroll(scrollRef, '.de-page')
   const pagesRef = useRef<HTMLDivElement>(null)
   const [domSel, setDomSel] = useState<number[]>([])
+  /** the selection a host reads; kept even while a report is on its way */
+  const selectionRef = useRef<SelectionContext | null>(null)
+  /** a place to put back once the pages are laid out */
+  const restoreRef = useRef<ViewState | null>(null)
+  const [restoreTick, setRestoreTick] = useState(0)
+  const reportedView = useRef('')
   const editor = useMemo(() => new DocxEditor(client, st, bump), [client, st, bump])
   const colResize = useCallback((bi: number, cols: number[]) => editor.setColumnWidths(bi, cols), [editor])
   const isEditing = viewer.editable && !!done && !done.error
@@ -484,10 +492,17 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
       const ranged = !!s && (s.anchorNode !== s.focusNode || s.anchorOffset !== s.focusOffset)
       const next = root && ranged ? [pageOf(root, s.anchorNode), pageOf(root, s.focusNode)].filter((i) => i >= 0) : []
       setDomSel((cur) => (next.length === cur.length && next.every((x, i) => x === cur[i]) ? cur : next))
+      const context = root ? buildDocxSelection(root, client.info?.converted) : null
+      selectionRef.current = context
+      viewer.ctl?.update({ selection: context })
     }
     document.addEventListener('selectionchange', onSel)
-    return () => document.removeEventListener('selectionchange', onSel)
-  }, [])
+    return () => {
+      document.removeEventListener('selectionchange', onSel)
+      selectionRef.current = null
+      viewer.ctl?.update({ selection: null })
+    }
+  }, [client, viewer.ctl])
 
   // ---- editing wiring ----
   useEffect(() => {
@@ -1057,9 +1072,50 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
       editor.onHistory = undefined
     }
   }, [ctl, editor, isEditing])
+  /** where the view is now: the page at the top of the box and how far into it */
+  const viewStateNow = (): ViewState | null => {
+    if (!tops.length) return null
+    const y = Math.max(0, scroll.now())
+    const page = Math.min(tops.length - 1, lowerIndex(tops, y))
+    return { kind: 'docx', page, offsetY: Math.max(0, y - tops[page]), scale: z }
+  }
+  const restoreViewState = (state: ViewState) => {
+    if (state.kind !== 'docx') return
+    restoreRef.current = state
+    setRestoreTick((t) => t + 1)
+  }
+  // a place to put back waits for the pages (and the zoom it was taken at)
+  useEffect(() => {
+    const state = restoreRef.current
+    if (!state || state.kind !== 'docx' || !complete || !tops.length) return
+    if (Math.abs(state.scale - z) > 0.01) {
+      setZoom(state.scale)
+      return
+    }
+    const page = Math.max(0, Math.min(tops.length - 1, Math.floor(state.page)))
+    scroll.to(tops[page] + Math.max(0, state.offsetY))
+    restoreRef.current = null
+  }, [complete, tops.length, z, restoreTick]) // eslint-disable-line react-hooks/exhaustive-deps
+  // tell the host where the view is, once it rests (a scroll gives many positions)
+  useEffect(() => {
+    if (!complete) return
+    const id = setTimeout(() => {
+      const state = viewStateNow()
+      if (!state) return
+      const key = JSON.stringify(state)
+      if (key === reportedView.current) return
+      reportedView.current = key
+      viewer.reportViewState?.(state)
+    }, 80)
+    return () => clearTimeout(id)
+  }, [scroll.y, z, tops.length, complete, viewer.reportViewState]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const publishedSelection = useRef<Sel | null>(null)
   const publishFormat = useViewCommands(ctl, {
     setZoom,
+    selectionContext: () => selectionRef.current,
+    viewState: viewStateNow,
+    restoreViewState,
     goto: (id) => gotoBlock(Number(id)),
     gotoPage: (n) => {
       dropJump()

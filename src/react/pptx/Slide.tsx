@@ -111,10 +111,10 @@ export function TextView({ text, flow, edit }: { text: TextBody; flow?: boolean;
             <br key={k} />
           ) : href ? (
             <a key={k} href={href} target="_blank" rel="noreferrer noopener" style={{ color: 'inherit' }}>
-              <span style={runStyle(r)}>{r.text}</span>
+              <span data-o={at} style={runStyle(r)}>{r.text}</span>
             </a>
           ) : (
-            <span key={k} style={runStyle(r)}>
+            <span key={k} data-o={at} style={runStyle(r)}>
               {r.text}
             </span>
           )

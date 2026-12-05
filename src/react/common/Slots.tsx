@@ -4,6 +4,7 @@ import { ToolbarRow } from '../edit/Toolbar'
 import type { DocumentClient } from '../../core/worker/client'
 import type { Printable } from '../file/print'
 import type { ViewController } from '../controller'
+import type { ViewState } from '../selection'
 
 /** What the active view offers to the File menu. */
 export interface FileOps {
@@ -38,6 +39,8 @@ export interface ViewerApi {
   selectAll: { current: (() => void) | null }
   /** the viewer's controller: the view publishes its state and registers its commands there */
   ctl: ViewController | null
+  /** tells the viewer where the view is, for the host's `onViewStateChange` (throttled by the view) */
+  reportViewState?: (state: ViewState) => void
   /** the host draws the controls: the view shows no zoom, outline, sheet tabs or slide list of its own */
   headless: boolean
 }
@@ -52,6 +55,7 @@ export const ViewerContext = createContext<ViewerApi>({
   fileOps: { current: null },
   selectAll: { current: null },
   ctl: null,
+  reportViewState: () => {},
   headless: false,
 })
 

@@ -73,6 +73,8 @@ export class OfficeViewerElement extends ElementBase {
   private readonly onLoad: NonNullable<MountOptions['onLoad']> = (client) => this.dispatchEvent(new CustomEvent('load', { detail: { kind: client.kind, name: client.name } }))
   private readonly onError: NonNullable<MountOptions['onError']> = (error) => this.dispatchEvent(new CustomEvent('error', { detail: error }))
   private readonly onComment = (e: unknown) => this.dispatchEvent(new CustomEvent('comment', { detail: e }))
+  private readonly onSelection = (context: unknown) => this.dispatchEvent(new CustomEvent('selection', { detail: context }))
+  private readonly onViewState = (state: unknown) => this.dispatchEvent(new CustomEvent('viewstate', { detail: state }))
   /** the viewer's state and commands, the same object for the element's whole life */
   readonly controller = createViewerController()
 
@@ -174,6 +176,8 @@ export class OfficeViewerElement extends ElementBase {
             },
       onLoad: this.onLoad,
       onError: this.onError,
+      onSelectionContextChange: this.onSelection,
+      onViewStateChange: this.onViewState,
     }
   }
 

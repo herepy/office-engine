@@ -7,6 +7,8 @@ import { slidesToText } from '../file/text'
 import { Status } from '../common/Status'
 import { ZoomControl, type Zoom } from '../common/ZoomControl'
 import { useViewCommands, useControllerObserved } from '../controller'
+import type { PptxTextSelection, SelectionContext, ViewState } from '../selection'
+import { buildPptxElementSelection, buildPptxTextSelection } from './selection'
 import { applyPptx, pptxFormat } from '../edit/format'
 import type { Sel } from '../edit/rich'
 import { getSel } from '../edit/input'
@@ -222,6 +224,12 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   const textRoot = useRef<HTMLDivElement | null>(null)
   const slidesRef = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<{ slide: number; top: number } | null>(null)
+  /** a text selection takes precedence over the selected shape, as it does for collaboration */
+  const [textSelection, setTextSelection] = useState<PptxTextSelection | null>(null)
+  const selectionRef = useRef<SelectionContext | null>(null)
+  const restoreRef = useRef<ViewState | null>(null)
+  const [restoreTick, setRestoreTick] = useState(0)
+  const reportedView = useRef('')
   const [drag, setDrag] = useState<{ slide: number; top: number; mode: DragMode; sx: number; sy: number; box: Box; cur: Box; moved: boolean; sid?: number; cell?: [number, number]; px: number; py: number } | null>(null)
   const [slidesVer, setSlidesVer] = useState(0)
   const [presenting, setPresenting] = useState<number | null>(null)
@@ -399,6 +407,38 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
 
   const modelOf = (i: number) => cacheFor(client).models.get(i)
 
+  // the text selection: a host reads it, and it has precedence over the selected shape
+  useEffect(() => {
+    const onSel = () => {
+      const root = editor.active ? textRoot.current : slidesRef.current
+      if (!root) return
+      const context = buildPptxTextSelection(root, client.info?.converted)
+      setTextSelection(context)
+      if (context) setSelected((was) => (was ? null : was))
+    }
+    document.addEventListener('selectionchange', onSel)
+    return () => {
+      document.removeEventListener('selectionchange', onSel)
+      setTextSelection(null)
+    }
+  }, [client, editor.active])
+  // switching slides drops the selection of the one left
+  useEffect(() => {
+    setTextSelection(null)
+    setSelected((was) => (was && was.slide !== current ? null : was))
+  }, [current])
+  useEffect(() => {
+    if (!editor.active) setTextSelection(null)
+  }, [editor.active])
+  // what the controller publishes: text first, else the selected shape
+  useEffect(() => {
+    const model = selected ? modelOf(selected.slide) : undefined
+    const context: SelectionContext | null =
+      textSelection ?? (selected && model ? buildPptxElementSelection(model, selected.top, client.info?.converted) : null)
+    selectionRef.current = context
+    viewer.ctl?.update({ selection: context })
+  }, [textSelection, selected?.slide, selected?.top, slidesVer, client, viewer.ctl]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const beginText = (index: number, sid: number, x: number, y: number, cell?: [number, number]) => {
     const el = modelOf(index)?.els.find((e) => (cell ? e.t === 'table' : e.t === 'shape') && 'sid' in e && e.sid === sid)
     const text = el?.t === 'table' ? (cell ? el.rows[cell[0]]?.cells[cell[1]]?.text : undefined) : el?.t === 'shape' ? el.text : undefined
@@ -424,6 +464,15 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
     const k = editor.paras.length - 1
     const at = { pa: String(k), o: plen(editor.paras[k].runs) }
     editor.pendingSel = { a: at, f: at }
+  }
+
+  /** viewing: a click (not a text selection) reports the shape under it; nothing moves and links keep opening */
+  const onSlideMouseUp = (index: number, e: React.MouseEvent) => {
+    if (viewer.editable || e.button !== 0) return
+    const topEl = (e.target as HTMLElement).closest('[data-top]') as HTMLElement | null
+    // a drag that selected text still wins: the text context takes precedence over the shape picked here
+    if (topEl) setSelected({ slide: index, top: Number(topEl.dataset.top) })
+    else setSelected(null)
   }
 
   const onSlideMouseDown = (index: number, e: React.MouseEvent) => {
@@ -727,9 +776,50 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   useEffect(() => {
     ctl?.update({ canUndo: viewer.editable && (hist.undo > 0 || editor.active), canRedo: viewer.editable && (hist.redo > 0 || editor.active) })
   })
+  /** the slide at the top of the box and how far into it */
+  const viewStateNow = (): ViewState | null => {
+    if (!meta.count) return null
+    const slide = Math.max(0, Math.min(meta.count - 1, Math.floor((scroll.y - PAD) / pitch)))
+    return { kind: 'pptx', slide, offsetY: Math.max(0, scroll.y - (PAD + slide * pitch)), scale }
+  }
+  const restoreViewState = (state: ViewState) => {
+    if (state.kind !== 'pptx') return
+    restoreRef.current = state
+    setRestoreTick((t) => t + 1)
+  }
+  useEffect(() => {
+    const state = restoreRef.current
+    if (!state || state.kind !== 'pptx' || !meta.count) return
+    if (Math.abs(state.scale - scale) > 0.01) {
+      setZoom(state.scale)
+      return
+    }
+    const el = scrollRef.current
+    if (!el) return
+    const slide = Math.max(0, Math.min(meta.count - 1, Math.floor(state.slide)))
+    el.scrollTop = Math.max(0, PAD + slide * pitch + Math.max(0, state.offsetY))
+    restoreRef.current = null
+  }, [scale, meta.count, pitch, restoreTick]) // eslint-disable-line react-hooks/exhaustive-deps
+  // tell the host where the view is, once it rests
+  useEffect(() => {
+    if (!meta.count) return
+    const id = setTimeout(() => {
+      const state = viewStateNow()
+      if (!state) return
+      const key = JSON.stringify(state)
+      if (key === reportedView.current) return
+      reportedView.current = key
+      viewer.reportViewState?.(state)
+    }, 80)
+    return () => clearTimeout(id)
+  }, [scroll.y, scale, meta.count, viewer.reportViewState]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const publishedSelection = useRef<Sel | null>(null)
   const publishFormat = useViewCommands(ctl, {
     setZoom,
+    selectionContext: () => selectionRef.current,
+    viewState: viewStateNow,
+    restoreViewState,
     goto: (id) => go(Number(id)),
     gotoPage: (n) => go(n - 1),
     undo: () => viewer.editable && (editor.active ? editor.undo() : void undoShapes(false)),
@@ -866,6 +956,7 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
     slots.push(
       <div key={`${slidesVer}:${i}`} className={viewer.editable ? 'de-slide-frame de-slide-editable' : 'de-slide-frame'} style={{ top: PAD + i * pitch, left }} data-slide={i + 1}
         onMouseDown={(e) => onSlideMouseDown(i, e)}
+        onMouseUp={(e) => onSlideMouseUp(i, e)}
         onContextMenu={(e) => {
           if (!viewer.editable) return
           const t = e.target as HTMLElement
