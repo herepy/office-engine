@@ -14,23 +14,41 @@ export interface DocumentState {
  * Opens a document in a worker and closes it on unmount / source change.
  * `keep`: on a source change, the document shown stays (and usable) until the next one is open — the live preview
  * of an edited source.
+ * `retainPrevious`: keep the client before the new one alive after the handoff, for a viewer that shows it while
+ * the new view is laid out. The caller closes it; the clients are also closed on unmount.
  */
-export function useDocument(src: DocSource | null | undefined, options: OpenOptions = {}, keep = false): DocumentState {
+export function useDocument(src: DocSource | null | undefined, options: OpenOptions = {}, keep = false, retainPrevious = false): DocumentState {
   const [state, setState] = useState<DocumentState>({ client: null, error: null, loading: !!src, progress: null })
   const { name, worker, credentials, language } = options
   const headersKey = options.headers ? JSON.stringify(options.headers) : ''
   const shown = useRef<DocumentClient | null>(null)
+  /** clients handed off to a viewer that has not closed them yet */
+  const retained = useRef(new Set<DocumentClient>())
   const keepRef = useRef(keep)
   keepRef.current = keep
-  /** the client shown from now on; the one before it is closed */
-  const show = (c: DocumentClient | null) => {
-    if (shown.current && shown.current !== c) shown.current.destroy()
+  const retainRef = useRef(retainPrevious)
+  retainRef.current = retainPrevious
+  /** the client shown from now on; the one before it is closed, or retained for a staged view */
+  const show = (c: DocumentClient | null, retainOld = false) => {
+    const old = shown.current
+    if (old && old !== c) {
+      if (retainOld) retained.current.add(old)
+      else old.destroy()
+    }
     shown.current = c
   }
-  useEffect(() => () => show(null), [])
+  const dropRetained = () => {
+    for (const c of retained.current) c.destroy()
+    retained.current.clear()
+  }
+  useEffect(() => () => {
+    show(null)
+    dropRetained()
+  }, [])
   useEffect(() => {
     if (!src) {
       show(null)
+      dropRetained()
       setState({ client: null, error: null, loading: false, progress: null })
       return
     }
@@ -38,6 +56,7 @@ export function useDocument(src: DocSource | null | undefined, options: OpenOpti
     if (keepRef.current && shown.current) setState((s) => ({ ...s, error: null, loading: true }))
     else {
       show(null)
+      dropRetained()
       setState({ client: null, error: null, loading: true, progress: null })
     }
     // a load given up (another source, the viewer gone) ends its worker: a large file is not downloaded and read to the end for nothing
@@ -53,13 +72,19 @@ export function useDocument(src: DocSource | null | undefined, options: OpenOpti
     }).then(
       (c) => {
         if (!live) return c.destroy()
-        show(c)
+        show(c, keepRef.current && retainRef.current)
         c.on('progress', (p) => live && shown.current === c && setState((s) => ({ ...s, progress: p })))
         setState((s) => ({ ...s, client: c, loading: false }))
       },
       (e: Error) => {
         if (!live) return
+        // a source change that fails leaves the document shown as it is; its error is reported, not drawn over it
+        if (keepRef.current && shown.current) {
+          setState((s) => ({ ...s, error: e, loading: false, progress: null }))
+          return
+        }
         show(null)
+        dropRetained()
         setState({ client: null, error: e, loading: false, progress: null })
       },
     )

@@ -287,11 +287,12 @@ DOCX and PPTX text selections use the DOM in both, XLSX uses the grid's own sele
 ```ts
 { kind: 'docx'; page: number; offsetY: number; scale: number }
 { kind: 'pptx'; slide: number; offsetY: number; scale: number }
+{ kind: 'pdf'; page: number; offsetY: number; scale: number }
 { kind: 'xlsx'; sheet: number; row: number; column: number; offsetX: number; offsetY: number }
 ```
 
-`page`, `slide`, `sheet`, `row` and `column` are 0 based. `offsetY` / `offsetX` are CSS pixels into the top page, slide
-or cell. A spreadsheet state names the first cell of the scrolling part of the view, not a raw `scrollTop`: row heights
+`page`, `slide`, `sheet`, `row` and `column` are 0 based. `offsetY` / `offsetX` are CSS pixels into the top page, slide,
+PDF page or cell. A spreadsheet state names the first cell of the scrolling part of the view, not a raw `scrollTop`: row heights
 and column widths can change between files, so the cell and its offset are what is kept.
 
 - `ctl.getViewState()` reads the place now; `ctl.restoreViewState(state)` puts the view there once its layout is ready.

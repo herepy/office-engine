@@ -31,14 +31,20 @@ interface SlideCache {
   listeners: Map<number, Set<(m: SlideModel) => void>>
   /** told of every replaced slide, whichever its index */
   edits: Set<(index: number, m: SlideModel) => void>
+  /** told when a slide model reaches a mounted view (its first layout can be checked) */
+  ready: Set<() => void>
 }
 
 const caches = new WeakMap<DocumentClient, SlideCache>()
 
 function cacheFor(client: DocumentClient): SlideCache {
   let c = caches.get(client)
-  if (!c) caches.set(client, (c = { models: new Map(), pending: new Map(), listeners: new Map(), edits: new Set() }))
+  if (!c) caches.set(client, (c = { models: new Map(), pending: new Map(), listeners: new Map(), edits: new Set(), ready: new Set() }))
   return c
+}
+
+function notifySlideReady(client: DocumentClient) {
+  for (const fn of cacheFor(client).ready) fn()
 }
 
 /** replaces a cached slide (after an edit, here or a collaborator's) and notifies mounted views */
@@ -70,7 +76,11 @@ export function useSlide(client: DocumentClient, index: number): SlideModel | { 
   }, [cache, index])
   useEffect(() => {
     const hit = cache.models.get(index)
-    if (hit) return setModel(hit)
+    if (hit) {
+      setModel(hit)
+      notifySlideReady(client)
+      return
+    }
     let live = true
     let p = cache.pending.get(index)
     if (!p) {
@@ -83,8 +93,16 @@ export function useSlide(client: DocumentClient, index: number): SlideModel | { 
       }, () => cache.pending.delete(index))
     }
     p.then(
-      (m) => live && setModel(m),
-      (e) => live && setModel({ error: (e as Error).message }),
+      (m) => {
+        if (!live) return
+        setModel(m)
+        notifySlideReady(client)
+      },
+      (e) => {
+        if (!live) return
+        setModel({ error: (e as Error).message })
+        notifySlideReady(client)
+      },
     )
     return () => {
       live = false
@@ -230,6 +248,7 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   const restoreRef = useRef<ViewState | null>(null)
   const [restoreTick, setRestoreTick] = useState(0)
   const reportedView = useRef('')
+  const readyRef = useRef(false)
   const [drag, setDrag] = useState<{ slide: number; top: number; mode: DragMode; sx: number; sy: number; box: Box; cur: Box; moved: boolean; sid?: number; cell?: [number, number]; px: number; py: number } | null>(null)
   const [slidesVer, setSlidesVer] = useState(0)
   const [presenting, setPresenting] = useState<number | null>(null)
@@ -301,7 +320,9 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   }, [editor, viewer.editable])
 
   // keyboard first: slide navigation and shortcuts work without a click (a focused host page control keeps the focus)
-  useEffect(() => void claimFocus(scrollRef.current), []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!viewer.staged) claimFocus(scrollRef.current)
+  }, [viewer.staged]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Ctrl/⌘+A: the text being edited, otherwise the rendered slides' text (not the viewer around them)
   useSelectAll(() => {
@@ -327,7 +348,10 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   useEffect(() => {
     if (editedGone) stopRef.current()
   }, [editedGone])
-  useEffect(() => registerHost(client, 'pptx', { endEditing: () => stopRef.current(), flushText: () => editor.flush() }), [client, editor])
+  useEffect(() => {
+    if (viewer.staged) return
+    return registerHost(client, 'pptx', { endEditing: () => stopRef.current(), flushText: () => editor.flush() })
+  }, [client, editor, viewer.staged])
   // the slide whose text is being typed, by its part: where it is after the slide list changed in a room
   const editPath = useRef<string | undefined>(undefined)
   editPath.current = editor.active ? meta.slides[editor.slide]?.path : undefined
@@ -356,7 +380,10 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
       }),
     [client, syncHist],
   )
-  useEffect(() => publishLocal(client, { slide: selected?.slide ?? current, top: selected?.top }), [client, selected?.slide, selected?.top, current])
+  useEffect(() => {
+    if (viewer.staged) return
+    publishLocal(client, { slide: selected?.slide ?? current, top: selected?.top })
+  }, [client, selected?.slide, selected?.top, current, viewer.staged])
 
   const editing: SlideEditing | undefined =
     editor.active && editor.text()
@@ -406,6 +433,37 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   })
 
   const modelOf = (i: number) => cacheFor(client).models.get(i)
+
+  // a slide model reaches a view (its first layout can be checked); watched only while a document is staged
+  useEffect(() => {
+    const cache = cacheFor(client)
+    cache.ready.add(bump)
+    return () => {
+      cache.ready.delete(bump)
+    }
+  }, [client, bump])
+  // the slides drawn hold their models: the viewer can put this presentation in place of the one before it
+  const visibleReady =
+    meta.count > 0 &&
+    size.w > 0 &&
+    size.h > 0 &&
+    Array.from({ length: Math.max(0, last - first + 1) }, (_, k) => first + k).every((i) => cacheFor(client).models.has(i))
+  useEffect(() => {
+    if (!viewer.ready || readyRef.current || !visibleReady) return
+    let a = 0
+    let b = 0
+    a = requestAnimationFrame(() => {
+      b = requestAnimationFrame(() => {
+        if (readyRef.current) return
+        readyRef.current = true
+        viewer.ready?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(a)
+      cancelAnimationFrame(b)
+    }
+  }, [visibleReady, viewer.ready])
 
   // the text selection: a host reads it, and it has precedence over the selected shape
   useEffect(() => {

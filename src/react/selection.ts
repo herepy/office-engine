@@ -115,6 +115,13 @@ export type ViewState =
       scale: number
     }
   | {
+      kind: 'pdf'
+      /** 0 based, the page at the top of the view */
+      page: number
+      offsetY: number
+      scale: number
+    }
+  | {
       kind: 'xlsx'
       /** 0 based */
       sheet: number

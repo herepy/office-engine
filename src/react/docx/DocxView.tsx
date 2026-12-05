@@ -109,6 +109,7 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
   const restoreRef = useRef<ViewState | null>(null)
   const [restoreTick, setRestoreTick] = useState(0)
   const reportedView = useRef('')
+  const readyRef = useRef(false)
   const editor = useMemo(() => new DocxEditor(client, st, bump), [client, st, bump])
   const colResize = useCallback((bi: number, cols: number[]) => editor.setColumnWidths(bi, cols), [editor])
   const isEditing = viewer.editable && !!done && !done.error
@@ -137,7 +138,10 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
   }, [editor])
 
   // collaboration sessions edit through this editor once the document is fully loaded
-  useEffect(() => (done && !done.error ? registerHost(client, 'docx', { editor, st }) : undefined), [client, editor, st, done])
+  useEffect(() => {
+    if (viewer.staged) return
+    return done && !done.error ? registerHost(client, 'docx', { editor, st }) : undefined
+  }, [client, editor, st, done, viewer.staged])
 
   useEffect(() => {
     const offs = [
@@ -507,10 +511,10 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
   // ---- editing wiring ----
   useEffect(() => {
     const el = pagesRef.current
-    if (!isEditing || !el) { editor.input.clearSelection(); return }
+    if (!isEditing || !el || viewer.staged) { editor.input.clearSelection(); return }
     editor.input.attach(el)
     return () => editor.input.detach()
-  }, [isEditing, editor])
+  }, [isEditing, editor, viewer.staged])
 
   // Host callback updates must not detach the input and cancel a queued selection update.
   const setDirty = viewer.setDirty
@@ -527,6 +531,7 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
   // keyboard first: shortcuts and typing work without a click (a focused host page control keeps the focus)
   const rendered = pages.some((p) => p.end > p.start)
   useEffect(() => {
+    if (viewer.staged) return
     if (!isEditing) {
       claimFocus(scrollRef.current)
       return
@@ -535,7 +540,25 @@ export function DocxView({ client, onStatus, initialZoom = 'fit' }: DocxViewProp
     if (!rendered || !claimFocus(pagesRef.current) || editor.input.readSel()) return
     const all = editor.all()
     if (all && !editor.input.restore({ a: all.a, f: all.a })) editor.pendingSel = { a: all.a, f: all.a }
-  }, [isEditing, rendered]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isEditing, rendered, viewer.staged]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the pages hold every block and are measured: the viewer can show this document in place of the one before it
+  useEffect(() => {
+    if (!viewer.ready || readyRef.current || !complete || queue.length || !fontsReady || !rendered || !size.w || !size.h) return
+    let a = 0
+    let b = 0
+    a = requestAnimationFrame(() => {
+      b = requestAnimationFrame(() => {
+        if (readyRef.current) return
+        readyRef.current = true
+        viewer.ready?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(a)
+      cancelAnimationFrame(b)
+    }
+  }, [complete, queue.length, fontsReady, rendered, size.w, size.h, viewer.ready])
 
   useEffect(() => {
     editor.shortcut = (e: KeyboardEvent) => {

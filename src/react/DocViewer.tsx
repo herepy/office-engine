@@ -212,6 +212,9 @@ const clientKey = (c: object) => {
   if (id === undefined) clientIds.set(c, (id = ++nextClientId))
   return id
 }
+/** the views a source change can stage behind the old one while they lay out */
+const isStagedKind = (c: DocumentClient | null | undefined) =>
+  !!c && (c.kind === 'docx' || c.kind === 'xlsx' || c.kind === 'pptx' || c.kind === 'pdf') && c.info?.imported !== 'code' && c.info?.imported !== 'svg'
 
 export function DocViewer(props: DocViewerProps) {
   return (
@@ -236,6 +239,13 @@ function Viewer(props: DocViewerProps) {
   onSelectionRef.current = props.onSelectionContextChange
   const onViewStateRef = useRef(props.onViewStateChange)
   onViewStateRef.current = props.onViewStateChange
+  const onErrorRef = useRef(props.onError)
+  onErrorRef.current = props.onError
+  /** a staged PDF failed after its client opened: report it, drop the staged client, keep the document shown */
+  const onViewError = useCallback((client: DocumentClient, error: Error) => {
+    onErrorRef.current?.(error)
+    if (stagingRef.current && incomingRef.current === client) setFailedIncoming(client)
+  }, [])
   /** the last place the view published, for a source change that arrives before the view reports again */
   const lastView = useRef<ViewState | null>(null)
   /** the place to put back once the next document is laid out */
@@ -276,12 +286,38 @@ function Viewer(props: DocViewerProps) {
   // the name is part of what is loaded: Rename only changes what is shown and saved
   // a preview of the edited source keeps the one shown until it is ready
   // (the host's language hint is for its own file, not one opened from the File menu)
-  const { client, error, loading, progress } = useDocument(
+  const { client: incoming, error, loading, progress } = useDocument(
     opened ? opened.src : src,
     { name: loadName, headers, credentials, worker, language: opened ? undefined : props.language },
     // a file opened from the File menu replaces the document; only a `src` change keeps the old view
     !!opened?.live || (preserveView && !opened),
+    // keep the old client alive until its view is no longer shown, not merely until the new one is open
+    preserveView && !opened,
   )
+  /** the document whose view is (or becomes) the one shown; a new src is staged behind it until its layout is done */
+  const [shownClient, setShownClient] = useState<DocumentClient | null>(null)
+  /** a client whose view failed after it opened (a PDF pdf.js cannot read): it never takes the place of the shown one */
+  const [failedIncoming, setFailedIncoming] = useState<DocumentClient | null>(null)
+  const usableIncoming = incoming && incoming !== failedIncoming ? incoming : null
+  const knownClients = useRef(new Set<DocumentClient>())
+  const hasRequestedSource = !!src || !!opened
+  // an edited source's live preview also keeps the old document while the next preview is built
+  const retainOld = (preserveView && !opened) || !!opened?.live
+  const keepShown = retainOld && hasRequestedSource
+  const staging =
+    !!shownClient &&
+    !!usableIncoming &&
+    shownClient !== usableIncoming &&
+    keepShown &&
+    !opened &&
+    !error &&
+    isStagedKind(shownClient) &&
+    isStagedKind(usableIncoming)
+  // everything the viewer draws and controls follows the document shown, not the one still laying out
+  const client = error && keepShown ? shownClient : staging ? shownClient : (usableIncoming ?? (keepShown ? shownClient : null))
+  useEffect(() => {
+    setFailedIncoming(null)
+  }, [incoming])
   // Save ownership follows the document, including a source change before its client is ready.
   const saveSession = useMemo(() => ({ live: true, saving: false, revision: 0 }), [client, src, opened])
   useEffect(() => {
@@ -292,11 +328,62 @@ function Viewer(props: DocViewerProps) {
     }
   }, [saveSession])
   const viewCtl = useMemo(() => ctl.createView(), [ctl, client])
+  // the incoming client is shown once its view says its first layout is done (and a second frame has painted)
+  const stageToken = useRef(0)
+  const incomingRef = useRef(usableIncoming)
+  incomingRef.current = usableIncoming
+  const stagingRef = useRef(staging)
+  stagingRef.current = staging
+  useEffect(() => {
+    stageToken.current++
+  }, [usableIncoming])
+  const stagedReady = useCallback((c: DocumentClient) => {
+    if (c !== incomingRef.current || !stagingRef.current) return
+    const token = stageToken.current
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (token !== stageToken.current || incomingRef.current !== c || !stagingRef.current) return
+        setShownClient(c)
+      })
+    })
+  }, [])
+  // the document shown changes when the new view is ready (or at once where there is no staged view)
+  useEffect(() => {
+    if (!usableIncoming) {
+      if (!hasRequestedSource && !error) setShownClient(null)
+      return
+    }
+    if (!shownClient) {
+      setShownClient(usableIncoming)
+      return
+    }
+    if (usableIncoming === shownClient || staging || (error && keepShown)) return
+    setShownClient(usableIncoming)
+  }, [usableIncoming, shownClient, staging, hasRequestedSource, error, keepShown])
+  // close every client that is neither the document shown nor the one being staged behind it
+  useEffect(() => {
+    if (incoming) knownClients.current.add(incoming)
+    if (client) knownClients.current.add(client)
+    const keep = new Set<DocumentClient>()
+    if (client) keep.add(client)
+    if (staging && usableIncoming) keep.add(usableIncoming)
+    for (const c of [...knownClients.current]) {
+      if (keep.has(c)) continue
+      knownClients.current.delete(c)
+      c.destroy()
+    }
+  }, [incoming, usableIncoming, client, staging])
+  useEffect(() => () => {
+    for (const c of knownClients.current) c.destroy()
+    knownClients.current.clear()
+  }, [])
   // A source change: the view that is still shown reports where it is, for the new document to be put there.
   const prevSrc = useRef(src)
   useEffect(() => {
     if (prevSrc.current === src) return
     prevSrc.current = src
+    // a view staged for the source before this one must not take the place of the document shown
+    stageToken.current++
     if (!preserveView) {
       pendingView.current = null
       return
@@ -344,6 +431,7 @@ function Viewer(props: DocViewerProps) {
   /** what was edited last: the document (its source is stale) or the source (the document is built from it) */
   const lastEdit = useRef<'doc' | 'source' | null>(null)
   const fileOps = useRef<FileOps | null>(null)
+  const stagedFileOps = useRef<FileOps | null>(null)
   const [code, setCode] = useState<string | null>(null)
   const sourceEdited = useRef(false)
   const crlf = useRef(false)
@@ -448,8 +536,8 @@ function Viewer(props: DocViewerProps) {
   const onLoadRef = useRef(onLoad)
   onLoadRef.current = onLoad
   useEffect(() => {
-    if (client) onLoadRef.current?.(client)
-  }, [client])
+    if (incoming) onLoadRef.current?.(incoming)
+  }, [incoming])
   useEffect(() => {
     if (error) onError?.(error)
   }, [error, onError])
@@ -545,11 +633,36 @@ function Viewer(props: DocViewerProps) {
     [setDirty],
   )
   const selectAll = useRef<(() => void) | null>(null)
+  const stagedSelectAll = useRef<(() => void) | null>(null)
   // next to its source, the document is a preview: it is edited through the source (a source file's code is edited as text)
   const docEditable = editing && canEdit && !codeShown && !isCode
-  const api = useMemo<ViewerApi>(
-    () => ({ bar: barEl, editable: docEditable, setDirty: setDocDirty, save, canDownload: allowDownload, client, fileOps, selectAll, ctl: viewCtl, reportViewState, headless }),
-    [barEl, docEditable, setDocDirty, save, allowDownload, client, viewCtl, reportViewState, headless],
+  // a staged view is drawn in the same mode as the document it will become; it may not take focus or edit anything
+  const stagedFormat = incoming?.info?.imported
+  const stagedReadOnly = !!incoming?.info?.from || stagedFormat === 'svg' || incoming?.kind === 'pdf' || (stagedFormat === 'code' && !!props.collab)
+  const stagedCanEdit = !stagedReadOnly && (!props.collab || collab.status === 'live' || collab.status === 'offline')
+  const stagedEditable = editing && stagedCanEdit && !codeShown && stagedFormat !== 'code'
+  const shownApi = useMemo<ViewerApi>(
+    () => ({ bar: barEl, editable: docEditable, setDirty: setDocDirty, save, canDownload: allowDownload, client, fileOps, selectAll, ctl: viewCtl, reportViewState, staged: false, ready: undefined, headless }),
+    [barEl, docEditable, setDirty, save, allowDownload, client, viewCtl, reportViewState, headless],
+  )
+  const stagedApi = useMemo<ViewerApi>(
+    () => ({
+      bar: null,
+      editable: stagedEditable,
+      setDirty: () => {},
+      save: async () => {},
+      canDownload: false,
+      client: usableIncoming,
+      fileOps: stagedFileOps,
+      selectAll: stagedSelectAll,
+      ctl: null,
+      reportViewState: undefined,
+      staged: true,
+      ready: usableIncoming ? () => stagedReady(usableIncoming) : undefined,
+      onViewError: usableIncoming ? (error: Error) => onViewError(usableIncoming, error) : undefined,
+      headless,
+    }),
+    [stagedEditable, usableIncoming, stagedReady, onViewError, headless],
   )
 
   const editSource = (text: string) => {
@@ -762,8 +875,38 @@ function Viewer(props: DocViewerProps) {
   }, [ctl])
   useIsoLayoutEffect(() => viewCtl.activate(), [viewCtl])
 
+  /** the view of one client; `staged` is the second layer, which must not reach the host's state */
+  const renderView = (c: DocumentClient, _staged: boolean): ReactNode => {
+    const format = c.info?.imported
+    if (format === 'svg') return <PictureView key={clientKey(c)} client={c} />
+    if (c.kind === 'pdf') return <PdfView key={clientKey(c)} client={c} pdfjs={props.pdfjs} initialZoom={zoom} />
+    if (format === 'code')
+      return code === null || shownCode === null ? (
+        <div className="de-center">
+          <div className="de-spinner" />
+        </div>
+      ) : (
+        <CodeView
+          key={clientKey(c)}
+          text={shownCode}
+          language={c.info?.language ?? ''}
+          readOnly={!(editing && !readOnly && allowEdit)}
+          onChange={editCode}
+          onCopy={() =>
+            navigator.clipboard?.writeText(code).then(
+              () => setToast(t.bar.codeCopied),
+              () => setToast(t.bar.cannotCopy),
+            )
+          }
+        />
+      )
+    if (c.kind === 'docx') return <DocxView key={clientKey(c)} client={c} initialZoom={zoom} />
+    if (c.kind === 'xlsx') return <XlsxView client={c} />
+    return <PptxView client={c} initialZoom={zoom} thumbnails={thumbnails} />
+  }
+
   let body: ReactNode
-  if (error) {
+  if (error && !client) {
     body = (
       <div className="de-center">
         <div className="de-error" role="alert">
@@ -781,32 +924,28 @@ function Viewer(props: DocViewerProps) {
     ) : (
       <div className="de-center">{t.bar.noDocument}</div>
     )
-  } else if (isPicture) body = <PictureView key={clientKey(client)} client={client} />
-  else if (isPdf) body = <PdfView key={clientKey(client)} client={client} pdfjs={props.pdfjs} initialZoom={zoom} />
-  else if (isCode)
-    body =
-      code === null || shownCode === null ? (
-        <div className="de-center">
-          <div className="de-spinner" />
+  } else {
+    const layers = staging && usableIncoming && usableIncoming !== client ? [client, usableIncoming] : [client]
+    body = layers.map((c) => {
+      const staged = c !== client
+      return (
+        <div
+          key={clientKey(c)}
+          className={'de-layer' + (staged ? ' de-layer-staged' : ' de-layer-shown')}
+          aria-hidden={staged || undefined}
+          inert={staged || undefined}
+        >
+          <ViewerContext.Provider value={staged ? stagedApi : shownApi}>
+            <CommentsContext.Provider value={staged ? null : cmCtl}>
+              <StatusContext.Provider value={staged ? null : statusEl}>
+                <FontsContext.Provider value={fonts}>{renderView(c, staged)}</FontsContext.Provider>
+              </StatusContext.Provider>
+            </CommentsContext.Provider>
+          </ViewerContext.Provider>
         </div>
-      ) : (
-        <CodeView
-          key={clientKey(client)}
-          text={shownCode}
-          language={codeLang}
-          readOnly={!(editing && canEdit && allowEdit)}
-          onChange={editCode}
-          onCopy={() =>
-            navigator.clipboard?.writeText(code).then(
-              () => setToast(t.bar.codeCopied),
-              () => setToast(t.bar.cannotCopy),
-            )
-          }
-        />
       )
-  else if (client.kind === 'docx') body = <DocxView key={clientKey(client)} client={client} initialZoom={zoom} />
-  else if (client.kind === 'xlsx') body = <XlsxView client={client} />
-  else body = <PptxView client={client} initialZoom={zoom} thumbnails={thumbnails} />
+    })
+  }
 
   return (
     <IconsProvider icons={props.icons}>
@@ -929,15 +1068,7 @@ function Viewer(props: DocViewerProps) {
             }}
           />
         )}
-        <div className="de-main" ref={mainRef}>
-          <ViewerContext.Provider value={api}>
-            <CommentsContext.Provider value={cmCtl}>
-              <StatusContext.Provider value={statusEl}>
-                <FontsContext.Provider value={fonts}>{body}</FontsContext.Provider>
-              </StatusContext.Provider>
-            </CommentsContext.Provider>
-          </ViewerContext.Provider>
-        </div>
+        <div className="de-main" ref={mainRef}>{body}</div>
         {client && collab.collab && <PeerOverlay client={client} collab={collab.collab} />}
         {cmCtl && cmState.open && <CommentsPanel ctl={cmCtl} />}
       </div>

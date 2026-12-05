@@ -903,6 +903,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
   const selectionRef = useRef<SelectionContext | null>(null)
   const selectionSeq = useRef(0)
   const reportedView = useRef('')
+  const readyRef = useRef(false)
   const [restoreTick, setRestoreTick] = useState(0)
   const editRef = useRef<HTMLTextAreaElement>(null)
   const hlRef = useRef<HTMLDivElement>(null)
@@ -1079,8 +1080,11 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
   const oneCell = (rect.r0 === rect.r1 && rect.c0 === rect.c1) || s.merges.some((m) => m.r0 === rect.r0 && m.c0 === rect.c0 && m.r1 === rect.r1 && m.c1 === rect.c1)
   const selRef = useRef(rect)
   selRef.current = rect
-  // collaboration: share the selection, show the collaborators' ones
-  useEffect(() => publishLocal(client, { sheet, range: rect, ar: sel.ar, ac: sel.ac }), [client, sheet, rect.r0, rect.c0, rect.r1, rect.c1, sel.ar, sel.ac]) // eslint-disable-line react-hooks/exhaustive-deps
+  // collaboration: share the selection, show the collaborators' ones (a staged sheet shares nothing)
+  useEffect(() => {
+    if (viewer.staged) return
+    return publishLocal(client, { sheet, range: rect, ar: sel.ar, ac: sel.ac })
+  }, [client, sheet, rect.r0, rect.c0, rect.r1, rect.c1, sel.ar, sel.ac, viewer.staged]) // eslint-disable-line react-hooks/exhaustive-deps
   // the selection a host reads: every source (mouse, keys, whole columns, merges, a sheet switch) ends in `sel`
   useEffect(() => {
     const base = xlsxSelectionBase({
@@ -1110,6 +1114,24 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
       () => {},
     )
   }, [client, sheet, meta.sheets, sel.ar, sel.ac, sel.fr, sel.fc, rect.r0, rect.c0, rect.r1, rect.c1, act.r, act.c, s.done, s.rows, s.cols, viewer.ctl])
+  // the shown rows are in and their cells drawn: the viewer can put this sheet in place of the one before it
+  const loadedVisible = s.done && store.loaded(sheet, r0, r1)
+  useEffect(() => {
+    if (!viewer.ready || readyRef.current || !loadedVisible || !size.w || !size.h) return
+    let a = 0
+    let b = 0
+    a = requestAnimationFrame(() => {
+      b = requestAnimationFrame(() => {
+        if (readyRef.current) return
+        readyRef.current = true
+        viewer.ready?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(a)
+      cancelAnimationFrame(b)
+    }
+  }, [loadedVisible, size.w, size.h, viewer.ready])
   const peers = useSyncExternalStore(
     (fn) => subscribePeers(client, fn),
     () => getPeers(client),
@@ -1127,6 +1149,8 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
       el.scrollLeft = s.scrollPos.x
       el.scrollTop = s.scrollPos.y
     }
+    // a staged sheet gets no keyboard; the shown one keeps it, and takes it when the staged sheet replaces it
+    if (viewer.staged) return
     // the grid's keyboard input is a hidden text field (see `de-cell-sink`): a view that cannot edit has none
     const target = (editable ? editRef.current : null) ?? el ?? null
     if (store.focusGrid) {
@@ -1136,7 +1160,7 @@ function SheetGrid({ store, sheet, meta, client, edit, setEdit, hold, flush, onS
     return () => {
       if (el?.isConnected) s.scrollPos = { x: el.scrollLeft, y: el.scrollTop }
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viewer.staged]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const setSel = (next: Selection) => {
     // (whole columns / rows keep their corner: moved to the first cell of a merged title, it would take the title's other columns in)

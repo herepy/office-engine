@@ -12,7 +12,8 @@ import { useLatest, useScroll, useSize } from '../common/hooks'
 import { useFileOps, useSelectAll, useViewer } from '../common/Slots'
 import { Status } from '../common/Status'
 import { ZoomControl, type Zoom } from '../common/ZoomControl'
-import { useControllerObserved, useViewCommands, type OutlineItem } from '../controller'
+import { useControllerObserved, useViewCommands, type OutlineItem, type ViewCommands } from '../controller'
+import type { ViewState } from '../selection'
 import { formatNumber, useStrings, type Strings } from '../strings'
 import { loadPdfJs, pdfAssets, type PdfJs } from './pdfjs'
 import { printPdf } from './print'
@@ -119,6 +120,22 @@ export function PdfView({ client, pdfjs, initialZoom = 'fit', onStatus }: PdfVie
   const pdfjsRef = useLatest(pdfjs)
   const hasPdfjs = !!pdfjs
   const tRef = useLatest(t)
+  const viewer = useViewer()
+  /** a place asked for before the pages are open (the first document, or a staged one not drawn yet) */
+  const pendingRestore = useRef<ViewState | null>(null)
+  /** the pages' commands, registered here so they are present before pdf.js has opened the file */
+  const pagesCommands = useRef<ViewCommands | null>(null)
+  useViewCommands(viewer.ctl, {
+    setZoom: (z) => pagesCommands.current?.setZoom?.(z),
+    goto: (id) => pagesCommands.current?.goto?.(id),
+    gotoPage: (n) => pagesCommands.current?.gotoPage?.(n),
+    viewState: () => pagesCommands.current?.viewState?.() ?? null,
+    restoreViewState: (state) => {
+      if (state.kind !== 'pdf') return
+      if (pagesCommands.current?.restoreViewState) pagesCommands.current.restoreViewState(state)
+      else pendingRestore.current = state
+    },
+  })
 
   useEffect(() => {
     const src = pdfjsRef.current
@@ -186,6 +203,11 @@ export function PdfView({ client, pdfjs, initialZoom = 'fit', onStatus }: PdfVie
     }
   }, [client, hasPdfjs, pdfjsRef, tRef])
 
+  // a staged PDF that pdf.js cannot read: the viewer reports it, drops the staged client and keeps the old document
+  useEffect(() => {
+    if (error) viewer.onViewError?.(new Error(error))
+  }, [error, viewer.onViewError])
+
   if (error)
     return (
       <div className="de-center">
@@ -202,10 +224,34 @@ export function PdfView({ client, pdfjs, initialZoom = 'fit', onStatus }: PdfVie
         {prompt && <PromptDialog spec={prompt} onClose={() => setPrompt(null)} />}
       </div>
     )
-  return <PdfPages key={open.doc.fingerprints[0] ?? ''} open={open} client={client} initialZoom={initialZoom} onStatus={onStatus} />
+  return (
+    <PdfPages
+      key={open.doc.fingerprints[0] ?? ''}
+      open={open}
+      client={client}
+      initialZoom={initialZoom}
+      onStatus={onStatus}
+      pendingRestore={pendingRestore}
+      commands={pagesCommands}
+    />
+  )
 }
 
-function PdfPages({ open, client, initialZoom, onStatus }: { open: Open; client: DocumentClient; initialZoom: Zoom; onStatus?: (s: string) => void }) {
+function PdfPages({
+  open,
+  client,
+  initialZoom,
+  onStatus,
+  pendingRestore,
+  commands,
+}: {
+  open: Open
+  client: DocumentClient
+  initialZoom: Zoom
+  onStatus?: (s: string) => void
+  pendingRestore?: React.MutableRefObject<ViewState | null>
+  commands?: React.MutableRefObject<ViewCommands | null>
+}) {
   const t = useStrings()
   const viewer = useViewer()
   const { ctl, headless } = viewer
@@ -215,6 +261,17 @@ function PdfPages({ open, client, initialZoom, onStatus }: { open: Open; client:
   const [scrollRef, size] = useSize<HTMLDivElement>()
   const scroll = useScroll(scrollRef)
   const pagesRef = useRef<HTMLDivElement>(null)
+  const readyRef = useRef(false)
+  const restoreRef = useRef<ViewState | null>(null)
+  const [restoreTick, setRestoreTick] = useState(0)
+  /** the pages whose canvas has been drawn (a stage waits for those in view) */
+  const drawnPages = useRef(new Set<number>())
+  const [drawnVer, setDrawnVer] = useState(0)
+  const onDrawn = useCallback((i: number) => {
+    if (drawnPages.current.has(i)) return
+    drawnPages.current.add(i)
+    setDrawnVer((v) => v + 1)
+  }, [])
 
   // ---- page sizes: the first page's for every page until a page's own is read ----
   const sizes = useRef<(Size | undefined)[]>([])
@@ -259,6 +316,42 @@ function PdfPages({ open, client, initialZoom, onStatus }: { open: Open; client:
     [layout, count],
   )
 
+  /** the page at the top of the box and how far into it */
+  const viewStateNow = (): ViewState | null => {
+    if (!count || !size.w) return null
+    const page = pageAt(scroll.y)
+    return { kind: 'pdf', page, offsetY: Math.max(0, scroll.y - layout.tops[page]), scale: z }
+  }
+  const applyRestore = (state: ViewState) => {
+    if (state.kind !== 'pdf' || !count) return
+    if (Math.abs(state.scale - z) > 0.01) {
+      setZoom(state.scale)
+      restoreRef.current = state
+      setRestoreTick((t) => t + 1)
+      return
+    }
+    const el = scrollRef.current
+    if (!el) return
+    const page = Math.max(0, Math.min(count - 1, Math.floor(state.page)))
+    el.scrollTop = layout.tops[page] + Math.max(0, state.offsetY)
+  }
+  const restoreViewState = (state: ViewState) => {
+    if (state.kind !== 'pdf') return
+    applyRestore(state)
+  }
+  // the first document, or a staged one, may have asked for a place before these pages were open
+  useEffect(() => {
+    const state = pendingRestore?.current ?? restoreRef.current
+    if (!state || state.kind !== 'pdf' || !count || !size.w) return
+    if (Math.abs(state.scale - z) > 0.01) {
+      setZoom(state.scale)
+      setRestoreTick((t) => t + 1)
+      return
+    }
+    applyRestore(state)
+    if (pendingRestore) pendingRestore.current = null
+    restoreRef.current = null
+  }, [count, size.w, z, layout, restoreTick]) // eslint-disable-line react-hooks/exhaustive-deps
   // the page in view: the one across the middle of the view, the last one at the end
   const atEnd = size.h > 0 && scroll.y + size.h >= layout.total - 2
   const current = count ? (atEnd ? count - 1 : pageAt(scroll.y + size.h / 2)) : 0
@@ -382,15 +475,39 @@ function PdfPages({ open, client, initialZoom, onStatus }: { open: Open; client:
       outline: { kind: 'headings', items: bookmarks.map((b, i): OutlineItem => ({ id: String(i), title: b.title, level: b.level, current: i === inView })) },
     })
   }, [ctl, bookmarks, inView])
-  useViewCommands(ctl, {
-    setZoom,
-    gotoPage: (n) => goPage(n - 1),
-    goto: (id) => {
-      const b = bookmarks?.[Number(id)]
-      if (b?.dest) void goDest(b.dest)
-      else if (b?.url && SAFE_URL.test(b.url)) window.open(b.url, '_blank', 'noopener,noreferrer')
-    },
-  })
+  // tell the host where the view is, once it rests
+  const reportedView = useRef('')
+  useEffect(() => {
+    if (!viewer.reportViewState) return
+    const id = setTimeout(() => {
+      const state = viewStateNow()
+      if (!state) return
+      const key = JSON.stringify(state)
+      if (key === reportedView.current) return
+      reportedView.current = key
+      viewer.reportViewState?.(state)
+    }, 80)
+    return () => clearTimeout(id)
+  }, [scroll.y, z, layout, count, viewer.reportViewState]) // eslint-disable-line react-hooks/exhaustive-deps
+  // the commands live in the outer view (before pdf.js opens the file); the pages only fill them in
+  useEffect(() => {
+    if (!commands) return
+    const registered = {
+      setZoom,
+      viewState: viewStateNow,
+      restoreViewState,
+      gotoPage: (n: number) => goPage(n - 1),
+      goto: (id: string) => {
+        const b = bookmarks?.[Number(id)]
+        if (b?.dest) void goDest(b.dest)
+        else if (b?.url && SAFE_URL.test(b.url)) window.open(b.url, '_blank', 'noopener,noreferrer')
+      },
+    }
+    commands.current = registered
+    return () => {
+      if (commands.current === registered) commands.current = null
+    }
+  }) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- File menu: the file itself, its text, its details; Ctrl/⌘+A ----
   const [info, setInfo] = useState<Record<string, unknown> | null>(null)
@@ -436,6 +553,28 @@ function PdfPages({ open, client, initialZoom, onStatus }: { open: Open; client:
     sel.addRange(range)
   })
 
+  // the pages in view have their pictures: the viewer can put this file in place of the one before it
+  const drawnInView =
+    size.w > 0 &&
+    size.h > 0 &&
+    Array.from({ length: Math.max(0, to - from + 1) }, (_, k) => from + k).every((i) => drawnPages.current.has(i))
+  useEffect(() => {
+    if (!viewer.ready || readyRef.current || !drawnInView) return
+    let a = 0
+    let b = 0
+    a = requestAnimationFrame(() => {
+      b = requestAnimationFrame(() => {
+        if (readyRef.current) return
+        readyRef.current = true
+        viewer.ready?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(a)
+      cancelAnimationFrame(b)
+    }
+  }, [drawnVer, drawnInView, viewer.ready])
+
   const pages: React.ReactNode[] = []
   if (size.h > 0)
     for (let i = from; i <= to && i < count; i++) {
@@ -455,6 +594,7 @@ function PdfPages({ open, client, initialZoom, onStatus }: { open: Open; client:
           onSize={onSize}
           onDest={goDest}
           onAction={runAction}
+          onDrawn={onDrawn}
         />,
       )
     }
@@ -485,9 +625,10 @@ interface PdfPageProps {
   onSize: (i: number, w: number, h: number) => void
   onDest: (d: Dest) => void
   onAction: (a: string) => void
+  onDrawn: (i: number) => void
 }
 
-function PdfPage({ doc, lib, index, s, top, left, size, label, onSize, onDest, onAction }: PdfPageProps) {
+function PdfPage({ doc, lib, index, s, top, left, size, label, onSize, onDest, onAction, onDrawn }: PdfPageProps) {
   const boxRef = useRef<HTMLDivElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
   const [page, setPage] = useState<PDFPageProxy | null>(null)
@@ -544,6 +685,7 @@ function PdfPage({ doc, lib, index, s, top, left, size, label, onSize, onDest, o
             box.prepend(c)
             canvas = null
             drawn.current = true
+            onDrawn(index)
           },
           () => {},
         )
@@ -556,7 +698,7 @@ function PdfPage({ doc, lib, index, s, top, left, size, label, onSize, onDest, o
       // a canvas never shown gives its memory back at once
       if (canvas) canvas.width = canvas.height = 0
     }
-  }, [page, s])
+  }, [page, s, onDrawn, index])
   // (the shown canvas goes with the page; its pixels are freed at once, as some browsers keep them a while)
   useEffect(
     () => () => {

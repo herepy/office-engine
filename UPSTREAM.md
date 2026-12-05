@@ -5,7 +5,7 @@
 - Baseline commit: `d19577fb8c6de8c0e86a5deb83b396d609a077d7`
 - Upstream remote: `upstream` → `https://github.com/p10node/office-engine.git`
 - Fork branch: `workaide`
-- Fork version: `0.20.0-workaide.1`
+- Fork version: `0.20.0-workaide.2`
 - License: MIT, kept as upstream (`LICENSE`)
 
 ## Patches

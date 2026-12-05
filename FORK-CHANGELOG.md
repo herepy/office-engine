@@ -1,5 +1,16 @@
 # Fork changelog
 
+## 0.20.0-workaide.2
+
+- A `src` change keeps the document shown until the new view has laid out its first stable frame; DOCX, XLSX, PPTX
+  and PDF are staged behind it (`opacity: 0`, `inert`, absolute positioning) and swapped in atomically.
+- The old `DocumentClient` is retained through the staging window and closed after the swap; a failed load keeps it.
+- Rapid source changes abort or discard every staged client except the last; a staged PDF pdf.js cannot read reports
+  `onError` and leaves the old view.
+- PDF now has `ViewState` (`kind: 'pdf'`, `page`, `offsetY`, `scale`) and `restoreViewState`; `initialViewState` works
+  for PDF as well.
+- `useDocument` gained an internal optional `retainPrevious` flag; existing callers keep their behavior.
+
 ## 0.20.0-workaide.1
 
 Baseline: upstream `v0.20.0` (`d19577fb8c6de8c0e86a5deb83b396d609a077d7`).

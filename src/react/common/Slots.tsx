@@ -41,6 +41,12 @@ export interface ViewerApi {
   ctl: ViewController | null
   /** tells the viewer where the view is, for the host's `onViewStateChange` (throttled by the view) */
   reportViewState?: (state: ViewState) => void
+  /** the view is staged behind the document shown: it must not take focus, publish state or touch collaboration */
+  staged?: boolean
+  /** the view has laid out its first stable frame; the viewer can swap a staged document in */
+  ready?: () => void
+  /** a staged view failed after its client opened (a PDF pdf.js cannot read): report it and leave the old view */
+  onViewError?: (error: Error) => void
   /** the host draws the controls: the view shows no zoom, outline, sheet tabs or slide list of its own */
   headless: boolean
 }
@@ -56,6 +62,8 @@ export const ViewerContext = createContext<ViewerApi>({
   selectAll: { current: null },
   ctl: null,
   reportViewState: () => {},
+  staged: false,
+  ready: undefined,
   headless: false,
 })
 
