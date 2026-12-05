@@ -124,10 +124,14 @@ const initial: DocViewerProps = {
   controller: flag('controller') ? window.__ctl : undefined,
   onSave: q.has('onSave') ? async (blob, name) => void log({ type: 'save', name, b64: await b64(blob) }) : undefined,
   onDirtyChange: (dirty) => log({ type: 'dirty', dirty }),
+  onSelectionContextChange: (context) => log({ type: 'selection', context }),
+  onViewStateChange: (state) => log({ type: 'viewstate', state }),
+  initialViewState: q.get('initialViewState') ? JSON.parse(q.get('initialViewState')!) : undefined,
+  preserveViewOnSourceChange: flag('preserveView'),
   onRename: (name) => log({ type: 'rename', name }),
   onClose: q.has('close') ? () => log({ type: 'close' }) : undefined,
   fileMenuItems: q.has('items') ? items : undefined,
-  onLoad: (client) => log({ type: 'load', kind: client.kind, name: client.name, imported: client.info?.imported }),
+  onLoad: (client) => log({ type: 'load', kind: client.kind, name: client.name, imported: client.info?.imported, converted: client.info?.converted }),
   onError: (error) => log({ type: 'error', message: error.message }),
   comments:
     q.get('comments') === '0'
