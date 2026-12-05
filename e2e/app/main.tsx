@@ -27,9 +27,11 @@ declare global {
     __german: typeof de
     __ctl: ViewerController
     __overlap: (phase: number, props?: Partial<DocViewerProps>) => void
+    __clients: import('../../src/core/worker/client').DocumentClient[]
   }
 }
 window.__events = []
+window.__clients = []
 window.__ctl = createViewerController()
 // a host reading the state, as the tests do through snapshot(): views read slide titles only for one
 window.__ctl.subscribe(() => {})
@@ -131,7 +133,10 @@ const initial: DocViewerProps = {
   onRename: (name) => log({ type: 'rename', name }),
   onClose: q.has('close') ? () => log({ type: 'close' }) : undefined,
   fileMenuItems: q.has('items') ? items : undefined,
-  onLoad: (client) => log({ type: 'load', kind: client.kind, name: client.name, imported: client.info?.imported, converted: client.info?.converted }),
+  onLoad: (client) => {
+    ;(window.__clients ??= []).push(client)
+    log({ type: 'load', kind: client.kind, name: client.name, imported: client.info?.imported, converted: client.info?.converted })
+  },
   onError: (error) => log({ type: 'error', message: error.message }),
   comments:
     q.get('comments') === '0'

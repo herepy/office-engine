@@ -530,6 +530,7 @@ describe('controller and headless mode', () => {
     await v.page.evaluate((kind) => window.__setProps({ src: `samples/sample.${kind}?replacement=1`, onLoad: () => window.__events.push({ type: 'replacement-load' }) }), replacement)
     await v.waitEvent('replacement-load')
     await until(v, `s.kind === '${replacement}' && !s.loading && !s.dirty && !s.canUndo && !s.canRedo`)
+    await v.page.waitForFunction(() => document.querySelectorAll('.de-layer-staged').length === 0)
     await v.page.evaluate(async () => {
       window.__ctl.subscribe(() => window.__xlsxHistory.publications.push(window.__ctl.snapshot()))
       window.__xlsxHistory.release!()

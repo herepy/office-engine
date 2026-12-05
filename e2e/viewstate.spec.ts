@@ -93,6 +93,21 @@ describe('view state', () => {
     expect(v.errors).toEqual([])
   })
 
+  test('initialViewState: a PDF opens at the page the host kept', async () => {
+    const v = await viewer({
+      src: 'samples/sample.pdf',
+      controller: true,
+      initialViewState: JSON.stringify({ kind: 'pdf', page: 1, offsetY: 40, scale: 1 }),
+    })
+    await v.page.waitForTimeout(700)
+    const state = await view(v)
+    expect(state?.kind).toBe('pdf')
+    expect(state.page).toBe(1)
+    expect(Math.abs(state.offsetY - 40)).toBeLessThan(50)
+    expect(state.scale).toBeCloseTo(1, 2)
+    expect(v.errors).toEqual([])
+  })
+
   test('a state of another kind is ignored; a restore does not throw', async () => {
     const v = await viewer({ src: 'samples/sample.docx', controller: true })
     await v.page.evaluate(() => {

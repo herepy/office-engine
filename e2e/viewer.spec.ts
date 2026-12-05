@@ -395,7 +395,7 @@ describe('viewing', () => {
     const v = await viewer({ src: 'samples/sample.docx' })
     const { page } = v
     await page.evaluate(() => window.__setProps({ src: new Blob(['city,pop\nHanoi,8.4\nHue,0.65\n'], { type: 'text/csv' }) }))
-    await page.locator('.de-grid').waitFor()
+    await page.locator('.de-layer-shown .de-grid').waitFor()
     expect(await v.shown('A2')).toBe('Hanoi')
     await page.evaluate(() => window.__setProps({ src: new Blob(['<h1>Hello</h1><p>from <b>HTML</b></p>']) }))
     await page.waitForFunction(() => document.querySelector('.de-badge')?.textContent === 'html')
@@ -550,7 +550,7 @@ describe('viewing', () => {
   test('new src from the host replaces the document', async () => {
     const v = await viewer({ src: 'samples/sample.docx' })
     await v.page.evaluate(() => window.__setProps({ src: 'samples/sample.xlsx' }))
-    await v.page.locator('.de-grid').waitFor()
+    await v.page.locator('.de-layer-shown .de-grid').waitFor()
     expect(await v.title()).toBe('sample.xlsx')
   })
 })

@@ -200,7 +200,7 @@ test('completion of a save from a replaced document cannot clear the new documen
   await v.waitEvent('save')
   await v.page.waitForFunction(() => !!window.__pptxSave.release)
   await v.page.evaluate(() => window.__setProps({ src: 'samples/sample.xlsx' }))
-  await v.page.locator('.de-grid').waitFor()
+  await v.page.locator('.de-layer-shown .de-grid').waitFor()
   await v.typeCell('J10', 'New document edit')
   await v.page.evaluate(() => window.__pptxSave.release!())
   expect(await v.page.locator('.de-save-dirty').count()).toBe(1)

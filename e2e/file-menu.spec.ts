@@ -315,7 +315,7 @@ describe('New / Open', () => {
   test('Open: Office file as is; unsupported file reports an error', async () => {
     const v = await viewer({ src: 'samples/sample.docx' })
     await v.chooseFile(() => v.menu('Open…'), `${SAMPLES}/sample.pptx`)
-    await v.page.locator('.de-slide-inner').first().waitFor()
+    await v.page.locator('.de-layer-shown .de-slide-inner').first().waitFor()
     expect(await v.title()).toBe('sample.pptx')
     await v.chooseFile(() => v.menu('Open…'), { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]) })
     expect(await v.toast()).toContain('Cannot open “photo.png”')
@@ -390,7 +390,7 @@ describe('New / Open', () => {
     await v.chooseFile(() => v.page.keyboard.press('Control+o'), `${SAMPLES}/sample.xlsx`)
     await v.page.locator('.de-grid').waitFor()
     await v.page.evaluate(() => window.__setProps({ src: 'samples/sample.pptx' }))
-    await v.page.locator('.de-slide-inner').first().waitFor()
+    await v.page.locator('.de-layer-shown .de-slide-inner').first().waitFor()
     expect(await v.title()).toBe('sample.pptx')
   })
 })
