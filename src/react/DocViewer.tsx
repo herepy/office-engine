@@ -279,7 +279,8 @@ function Viewer(props: DocViewerProps) {
   const { client, error, loading, progress } = useDocument(
     opened ? opened.src : src,
     { name: loadName, headers, credentials, worker, language: opened ? undefined : props.language },
-    !!opened?.live || preserveView,
+    // a file opened from the File menu replaces the document; only a `src` change keeps the old view
+    !!opened?.live || (preserveView && !opened),
   )
   // Save ownership follows the document, including a source change before its client is ready.
   const saveSession = useMemo(() => ({ live: true, saving: false, revision: 0 }), [client, src, opened])
