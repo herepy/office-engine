@@ -664,6 +664,104 @@ highlight('ts', 'const a = 1') // [['k', 'const'], ['', ' a = '], ['n', '1']]: c
 languageOf('c++')              // 'cpp' (undefined: a language it does not color)
 ```
 
+### Programmatic DOCX edits
+
+The same conversion the editor uses is exported from the core entry, including through `DocumentClient.call` (both the
+worker and the in-thread `worker: false` path):
+
+```ts
+import { DocumentClient, inlineSpec, paraSpec, tableSpec } from '@p10node/office-engine/core'
+
+const spec = paraSpec([paragraph])        // Paragraph[] (a paragraph split across pages: all its parts)
+const run = inlineSpec(paragraph.runs[0]) // one Inline as a SpecRun
+const table = tableSpec(tableBlock)       // Table as a TableSpec
+```
+
+#### `EditOp`: `anchor`, `list`, `remove`
+
+`anchor` is an **existing paragraph id being replaced**, not an insertion point. The paragraphs in `list` take its place,
+in order. `remove` names other paragraphs to take out.
+
+```ts
+// replace the text and formatting of one paragraph
+const p = blocks.find((b) => b.t === 'p' && b.pid !== undefined)!
+const spec = paraSpec([p])
+spec.pristine = false                       // changed by hand: not the file's original XML
+spec.parts = [[{ text: 'New text', set: { sz: 30, b: true } }]]
+spec.pd = { align: 'center' }
+await doc.call('docx.edit', { anchor: p.pid!, list: [spec] })
+
+// insert a paragraph after p: the list replaces the anchor, so it carries p again
+const same = paraSpec([p])
+const added = { ...paraSpec([p]), pid: nextPid++, from: p.pid!, pristine: false, parts: [[{ text: 'Inserted' }]] }
+await doc.call('docx.edit', { anchor: p.pid!, list: [same, added] })
+
+// delete p (or p and another paragraph)
+await doc.call('docx.edit', { anchor: p.pid!, list: [], remove: [p.pid!] })
+```
+
+- A spec from `paraSpec` is `pristine` while the paragraph is unchanged; set `pristine: false` after changing its `parts`
+  or `pd`, or the source XML is written back unchanged.
+- A new paragraph needs a unique `pid`; `from` is the paragraph it is modelled on (styles, page-break part).
+- `want: true` asks for the re-converted blocks in `EditResult.blocks`, needed after changing styles or lists.
+
+#### `TableOp`: `item` or `tid`
+
+- `item` is a body item index of a table in the file (`Table.item`); edit/delete an original table with it.
+- `tid` is the id of a table the editor generated (`Table.tid`); new tables and structurally changed tables use it.
+- `anchor` is the paragraph a **new** table follows.
+
+```ts
+const t = blocks.find((b) => b.t === 'tbl')!
+const spec = tableSpec(t)                   // original tables return tid: -1; item names them
+spec.rows[1].cells[1].paras[0].pristine = false
+spec.rows[1].cells[1].paras[0].parts = [[{ text: 'Updated cell' }]]
+await doc.call('docx.table', { tid: spec.tid, item: t.item, spec })
+
+// delete the same table
+await doc.call('docx.table', { tid: spec.tid, item: t.item, spec: null })
+```
+
+#### Table operations
+
+The pure table-model helpers of the editor are exported from core too (aliases are the public names; the original names
+remain available):
+
+```ts
+import {
+  tableGridOf, tableRectOf, tableCellsIn,
+  tableInsertRow, tableDeleteRow, tableInsertCol, tableDeleteCol,
+  tableMergeCells, tableUnmergeCell,
+  tableSetBorders, tablePatchCells, tableDistributeCols,
+  newTable, tableFromRows,
+  type CellRect, type NewPara,
+} from '@p10node/office-engine/core'
+
+// insert a row in a Table model; mk makes a fresh empty Paragraph (unique pid)
+const mk: NewPara = (template) => {
+  const p = template.blocks.find((b) => b.t === 'p')!
+  return { ...p, pid: nextPid++, from: p.pid, pristine: false, runs: [] }
+}
+const next = tableInsertRow(table, rowIndex, true, mk)   // true: below; false: above
+const rect = tableRectOf(next, [0, 0], [0, 2])!
+const merged = tableMergeCells(next, rect)                // Table | null
+await doc.call('docx.table', { tid: tableSpec(merged!).tid, item: merged!.item, spec: tableSpec(merged!) })
+```
+
+`tablePatchCells(table, rect, (cell) => ({ ...cell, shd: '#ffeeaa' }))` sets shading; the same helper with
+`vAlign: 'middle'` sets vertical alignment. `tableSetBorders` takes a `BorderPreset` and a CSS line
+(`'0.5pt solid #000000'`). Column widths are the `cols` array of the `Table`; `tableDistributeCols` makes them equal.
+
+The table helpers return a new `Table` and never modify their input. They do not own a document pid counter: pass a
+`NewPara` factory that allocates fresh paragraph ids, then pass the result through `tableSpec` to `docx.table`.
+
+A Node verification of this API (built package, `worker: false`) is in `scripts/verify-docx-programmatic.mjs`:
+
+```bash
+bun run build
+node scripts/verify-docx-programmatic.mjs
+```
+
 ### Reading font files
 
 The same entry reads font files without a browser: glyph widths, kerning, ligatures and line metrics come from the file's own tables, so a text is as wide in every browser, in a worker and on a server. Nothing is drawn and no DOM is used. This is what a layout with the same line breaks everywhere, and PDF output, are built on; the viewer itself still leaves text layout to the browser.

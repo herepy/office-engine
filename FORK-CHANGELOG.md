@@ -1,5 +1,15 @@
 # Fork changelog
 
+## 0.20.0-workaide.3
+
+- Exported `paraSpec`, `inlineSpec` and `tableSpec` from `@p10node/office-engine/core`, and added
+  `docx.paraSpec`, `docx.tableSpec` and `docx.inlineSpec` to `DocumentClient.call` (worker and in-thread).
+- Exported the editor's pure table-model operations from core: row/column insert and delete, merge/unmerge,
+  borders, cell patches, column distribution, `newTable` and `tableFromRows`.
+- `tableSpec` now returns `tid: -1` for an original table (named by `item`), keeping the public shape a number.
+- Documented `EditOp.anchor/list/remove` and `TableOp.item/tid` semantics.
+- Added `scripts/verify-docx-programmatic.mjs` for the Node `worker:false` path.
+
 ## 0.20.0-workaide.2
 
 - A `src` change keeps the document shown until the new view has laid out its first stable frame; DOCX, XLSX, PPTX

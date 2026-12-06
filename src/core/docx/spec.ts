@@ -33,7 +33,8 @@ export function paraSpec(parts: Paragraph[]): ParaSpec {
 /** Write-back spec for a table regenerated from the editor model (`t.tid` set). */
 export function tableSpec(t: Table): TableSpec {
   return {
-    tid: t.tid!,
+    // an original table has no tid: `item` names it; -1 keeps the public shape a number
+    tid: t.tid ?? -1,
     item: t.item,
     cols: t.cols,
     rows: t.rows.map((r) => ({

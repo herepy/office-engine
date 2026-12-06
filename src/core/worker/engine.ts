@@ -1,6 +1,7 @@
 import { DocxDocument } from '../docx/parser'
 import { addImage, addLink, applyEdit, applyTable, convertParas, ensureStyle, saveDocx, setHeaderFooter, setPage, setStyleLook } from '../docx/writer'
-import type { CanonStyle, EditOp, HFSet, PageSet, ParaSpec, StyleLook, TableOp } from '../docx/types'
+import { inlineSpec, paraSpec, tableSpec } from '../docx/spec'
+import type { CanonStyle, EditOp, HFSet, Inline, PageSet, Paragraph, ParaSpec, StyleLook, Table, TableOp } from '../docx/types'
 import { OpcPackage } from '../opc'
 import { PptxPresentation } from '../pptx/parser'
 import { BlobSource, openSource, type ByteSource, type DocSource } from '../source'
@@ -185,6 +186,12 @@ export class Engine {
         }
         return
       }
+      case 'docx.paraSpec':
+        return paraSpec(args[0] as Paragraph[])
+      case 'docx.tableSpec':
+        return tableSpec(args[0] as Table)
+      case 'docx.inlineSpec':
+        return inlineSpec(args[0] as Inline)
       case 'docx.edit':
         return applyEdit(this.need(this.docx), args[0] as EditOp)
       case 'docx.table':

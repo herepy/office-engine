@@ -5,7 +5,7 @@ import type { LegacyFormat } from '../legacy'
 import type { XOp } from '../../collab/xlsx-ops'
 import type { POp } from '../../collab/pptx-ops'
 import type { PptxCollabResult } from '../../collab/pptx-worker'
-import type { CanonStyle, DocxMeta, Block, EditOp, EditResult, HFSet, HFSetResult, PageSet, PageSetResult, ParaSpec, StyleInfo, StyleLook, StyleSetResult, TableOp } from '../docx/types'
+import type { CanonStyle, DocxMeta, Block, EditOp, EditResult, HFSet, HFSetResult, Inline, PageSet, PageSetResult, Paragraph, ParaSpec, SpecRun, StyleInfo, StyleLook, StyleSetResult, Table, TableOp, TableSpec } from '../docx/types'
 import type { BlockOut, BookOp, CellDetail, CellInput, FindMatch, FindOptions, FmtPatch, Range, SetOptions, SheetOp, SheetProgress, WorkbookMeta, XlsxClip, XlsxEditResult } from '../xlsx/types'
 import type { SheetDrawing } from '../xlsx/drawings'
 import type { PParaSpec, PresentationMeta, ShapeOp, SlideModel, SlideOp } from '../pptx/types'
@@ -91,6 +91,12 @@ export interface Methods {
   /** a source file's bytes as they were opened (saved unchanged when its code was not edited), null otherwise */
   'plain.original'(): Blob | null
   'docx.start'(): void
+  /** a paragraph (or its parts split across pages) as the spec `docx.edit` writes back */
+  'docx.paraSpec'(parts: Paragraph[]): ParaSpec
+  /** a table model as the spec `docx.table` writes back */
+  'docx.tableSpec'(table: Table): TableSpec
+  /** one inline (run) as the spec `docx.edit` writes back */
+  'docx.inlineSpec'(inline: Inline): SpecRun
   'docx.edit'(op: EditOp): EditResult
   'docx.table'(op: TableOp): EditResult
   'docx.image'(bytes: ArrayBuffer, ext: string): { rid: string; path: string }

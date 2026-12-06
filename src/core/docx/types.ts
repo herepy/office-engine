@@ -263,16 +263,20 @@ export interface CellSpec {
 }
 
 export interface TableSpec {
+  /** id of a regenerated table; -1 for an original table (then `item` names it) */
   tid: number
+  /** body item index of an original table */
   item?: number
   cols: number[]
   rows: { src?: number; cells: CellSpec[] }[]
 }
 
 export interface TableOp {
+  /** id of a regenerated table (undefined when `item` names an original table) */
   tid: number
+  /** body item index of an original table; takes precedence over `tid` */
   item?: number
-  /** paragraph the (new) table follows */
+  /** paragraph a new table (no `item`) follows */
   anchor?: number
   /** null deletes the table */
   spec: TableSpec | null
@@ -281,6 +285,7 @@ export interface TableOp {
 }
 
 export interface EditOp {
+  /** existing paragraph replaced, at its place, by `list` (carry its own spec in `list` to insert around it) */
   anchor: number
   list: ParaSpec[]
   remove?: number[]

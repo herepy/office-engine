@@ -6,7 +6,42 @@ export { ZipArchive } from './zip'
 export { SaxParser, TreeBuilder, parseXml, parseXmlStream, type XEl, type SaxHandler } from './xml'
 export { OpcPackage, type DocKind } from './opc'
 export { DocxDocument } from './docx/parser'
+export { inlineSpec, paraSpec, tableSpec } from './docx/spec'
 export type * from './docx/types'
+// Pure table-model operations already used by the editor: exported from core, never copied.
+export {
+  gridOf,
+  rectOf,
+  cellsIn,
+  insertRow,
+  deleteRow,
+  insertCol,
+  deleteCol,
+  mergeCells,
+  unmergeCell,
+  setBorders,
+  patchCells,
+  distributeCols,
+  newTable,
+  tableFromRows,
+  gridOf as tableGridOf,
+  rectOf as tableRectOf,
+  cellsIn as tableCellsIn,
+  insertRow as tableInsertRow,
+  deleteRow as tableDeleteRow,
+  insertCol as tableInsertCol,
+  deleteCol as tableDeleteCol,
+  mergeCells as tableMergeCells,
+  unmergeCell as tableUnmergeCell,
+  setBorders as tableSetBorders,
+  patchCells as tablePatchCells,
+  distributeCols as tableDistributeCols,
+  type CellRect,
+  type GridCell,
+  type BorderPreset,
+  type NewPara,
+  type CellSeed,
+} from '../react/docx/tables'
 export { XlsxWorkbook, colName, colIndex } from './xlsx/workbook'
 export { formatValue, formatGeneral, serialToDate } from './xlsx/numfmt'
 export type * from './xlsx/types'
