@@ -25,6 +25,15 @@
 - Known limits: kerning and ligatures in an SVG page still depend on the rasterizer's own shaping; `RunStyle` has no
   letter spacing for DOCX, whose `spacing` is applied in the React view only.
 
+## 0.20.0-workaide.5
+
+- A run can name up to three typefaces (`a:latin`, `a:ea`, `a:cs`). The CSS `font-family` list for a run used to carry
+  only its Latin face, so Chinese text fell back to a family without the glyphs and was measured at Helvetica's
+  advances. The list now names all three in that order, first family that has the character wins, exactly as a
+  browser sets it.
+- `theme.ts` exposes the same ordered list for theme-level fonts, so runs that inherit their typeface and the page
+  default resolve to the same families the run-level path produces.
+
 ## 0.20.0-workaide.4
 
 - `pptx.shapes` now resolves an operation's `top` id anywhere in the slide's shape tree, not only at the top of
