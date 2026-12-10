@@ -1,5 +1,16 @@
 # Fork changelog
 
+## 0.20.0-workaide.7
+
+- A run set in bold on a face that has no bold file is drawn bold in an SVG page. `measureRun` already marks such a run
+  `synthetic.bold`; `pageToSvg` now writes a stroke of the fill (`0.027` em, round joins, the run's opacity) in place of
+  `font-weight="bold"`, because rasterizers that do not embolden a face (librsvg, as used by `sharp`) drew SimSun bold
+  exactly as regular. The stroke was measured against real bold faces (ink ×1.52-1.55) and leaves the advances alone.
+- `font-weight="bold"` is no longer written for such a run, so a backend that does embolden it does not embolden twice.
+- Known limits: the stroke only approximates a real bold face, whose shapes differ; whether a face has a bold file is
+  decided by the `FontBook` the page was laid out with, so a backend that resolves a bold face by family name on its own
+  gets the stroke on the regular file instead; synthetic italic still relies on the rasterizer.
+
 ## 0.20.0-workaide.6
 
 - PPTX letter spacing is read and applied. `TRun` gains `spc` (pt); the parser reads `rPr/@spc` (1/100 pt) for a run
