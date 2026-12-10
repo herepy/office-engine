@@ -11,6 +11,9 @@ const n = (v: number) => String(Math.round(v * 100) / 100)
 
 const color = (c: Rgba) => `rgb(${c.r},${c.g},${c.b})`
 
+/** stroke width, in em, that gives a face with no bold file the ink of a real bold one (measured: ×1.52-1.55) */
+const EMBOLDEN = 0.027
+
 function pathData(d: Seg[]): string {
   return d
     .map((s) => (s.k === 'Z' ? 'Z' : s.k === 'C' ? `C${n(s.x1)} ${n(s.y1)} ${n(s.x2)} ${n(s.y2)} ${n(s.x)} ${n(s.y)}` : `${s.k}${n(s.x)} ${n(s.y)}`))
@@ -66,9 +69,14 @@ export function pageToSvg(page: Page, opts: SvgOptions = {}): string {
           x += it.advances[i]
         })
         const family = typeof it.font === 'string' ? 'Helvetica, Arial, sans-serif' : `'${it.font.names.family.replace(/['\\]/g, '')}'`
-        const bold = typeof it.font === 'string' ? it.font.includes('Bold') : it.font.weight >= 600 || it.synthetic?.bold
+        const bold = typeof it.font === 'string' ? it.font.includes('Bold') : it.font.weight >= 600
         const italic = typeof it.font === 'string' ? it.font.includes('Oblique') : it.font.italic || it.synthetic?.italic
-        return `<text x="${xs.join(' ')}" y="${n(it.y)}" font-family="${esc(family)}" font-size="${n(it.size)}"${bold ? ' font-weight="bold"' : ''}${italic ? ' font-style="italic"' : ''}${it.letterSpacing ? ` letter-spacing="${n(it.letterSpacing)}"` : ''} fill="${color(it.fill)}"${it.fill.a < 1 ? ` fill-opacity="${n(it.fill.a)}"` : ''} xml:space="preserve">${esc(chars)}</text>`
+        // a face with no bold file of its own: rasterizers that do not embolden (librsvg) would draw it at its
+        // regular weight, so the weight is drawn as a stroke of the fill, as PowerPoint and browsers embolden it
+        const embolden = it.synthetic?.bold
+          ? ` stroke="${color(it.fill)}" stroke-width="${n(it.size * EMBOLDEN)}" stroke-linejoin="round"${it.fill.a < 1 ? ` stroke-opacity="${n(it.fill.a)}"` : ''}`
+          : ''
+        return `<text x="${xs.join(' ')}" y="${n(it.y)}" font-family="${esc(family)}" font-size="${n(it.size)}"${bold ? ' font-weight="bold"' : ''}${italic ? ' font-style="italic"' : ''}${it.letterSpacing ? ` letter-spacing="${n(it.letterSpacing)}"` : ''} fill="${color(it.fill)}"${it.fill.a < 1 ? ` fill-opacity="${n(it.fill.a)}"` : ''}${embolden} xml:space="preserve">${esc(chars)}</text>`
       }
       case 'image':
         if (opts.images === false) return ''
