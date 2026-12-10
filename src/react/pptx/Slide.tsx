@@ -49,6 +49,7 @@ function runStyle(r: TRun): CSSProperties {
   if (r.font) s.fontFamily = r.font
   if (r.baseline) s.verticalAlign = r.baseline > 0 ? 'super' : 'sub'
   if (r.caps) s.textTransform = 'uppercase'
+  if (r.spc) s.letterSpacing = `${r.spc}pt`
   if (r.hl) s.background = cssColor(r.hl)
   return s
 }

@@ -42,7 +42,7 @@ export interface PptxFormat {
   lnPct?: number
 }
 
-const styleOf = (r: TRun): RunStyle => ({ sz: r.sz, b: r.b, i: r.i, u: r.u, strike: r.strike, color: r.color, font: r.font, baseline: r.baseline, caps: r.caps, hl: r.hl })
+const styleOf = (r: TRun): RunStyle => ({ sz: r.sz, spc: r.spc, b: r.b, i: r.i, u: r.u, strike: r.strike, color: r.color, font: r.font, baseline: r.baseline, caps: r.caps, hl: r.hl })
 
 function toEdit(p: TPara): EPara {
   const runs: RRun[] = p.runs.map((r) =>

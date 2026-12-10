@@ -117,6 +117,8 @@ function applyPPr(ppr: RNode, spec: PParaSpec, A: string) {
 
 interface RunProps {
   sz?: number
+  /** letter spacing in pt */
+  spc?: number
   b?: boolean
   i?: boolean
   u?: boolean
@@ -800,6 +802,7 @@ class SlideRenderer {
     if (!rPr) return out
     const a = rPr.a
     if (a.sz) out.sz = Number(a.sz) / 100
+    if (a.spc !== undefined) out.spc = Number(a.spc) / 100
     if (a.b !== undefined) out.b = a.b === '1' || a.b === 'true'
     if (a.i !== undefined) out.i = a.i === '1' || a.i === 'true'
     if (a.u !== undefined) out.u = a.u !== 'none'
@@ -964,6 +967,7 @@ class SlideRenderer {
           runs.push({
             text,
             sz: (rp.sz ?? 18) * fontScale,
+            spc: rp.spc,
             b: rp.b, i: rp.i, u: rp.u || !!href, strike: rp.strike,
             color: rp.color ?? (href ? this.theme.colors.hlink : undefined),
             font: rp.font, baseline: rp.baseline, caps: rp.caps, href, hl: rp.hl, src,

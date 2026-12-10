@@ -236,9 +236,10 @@ class SlideDrawer {
 
   private para(p: TextBody['paras'][number]): ParaSpec {
     const font = this.opts.defaultFont ?? '"Calibri", Carlito, sans-serif'
-    const style = (r: { sz: number; b?: boolean; i?: boolean; u?: boolean; strike?: boolean; color?: string; font?: string; baseline?: number; caps?: boolean; href?: string; hl?: string }): RunStyle => ({
+    const style = (r: { sz: number; b?: boolean; i?: boolean; u?: boolean; strike?: boolean; color?: string; font?: string; baseline?: number; caps?: boolean; href?: string; hl?: string; spc?: number }): RunStyle => ({
       font: r.font ?? font,
       size: r.sz * PT,
+      ...(r.spc ? { letterSpacing: r.spc * PT } : {}),
       ...(r.b ? { bold: true } : {}),
       ...(r.i ? { italic: true } : {}),
       color: parseColor(r.color) ?? BLACK,

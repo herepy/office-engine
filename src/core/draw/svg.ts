@@ -68,7 +68,7 @@ export function pageToSvg(page: Page, opts: SvgOptions = {}): string {
         const family = typeof it.font === 'string' ? 'Helvetica, Arial, sans-serif' : `'${it.font.names.family.replace(/['\\]/g, '')}'`
         const bold = typeof it.font === 'string' ? it.font.includes('Bold') : it.font.weight >= 600 || it.synthetic?.bold
         const italic = typeof it.font === 'string' ? it.font.includes('Oblique') : it.font.italic || it.synthetic?.italic
-        return `<text x="${xs.join(' ')}" y="${n(it.y)}" font-family="${esc(family)}" font-size="${n(it.size)}"${bold ? ' font-weight="bold"' : ''}${italic ? ' font-style="italic"' : ''} fill="${color(it.fill)}"${it.fill.a < 1 ? ` fill-opacity="${n(it.fill.a)}"` : ''} xml:space="preserve">${esc(chars)}</text>`
+        return `<text x="${xs.join(' ')}" y="${n(it.y)}" font-family="${esc(family)}" font-size="${n(it.size)}"${bold ? ' font-weight="bold"' : ''}${italic ? ' font-style="italic"' : ''}${it.letterSpacing ? ` letter-spacing="${n(it.letterSpacing)}"` : ''} fill="${color(it.fill)}"${it.fill.a < 1 ? ` fill-opacity="${n(it.fill.a)}"` : ''} xml:space="preserve">${esc(chars)}</text>`
       }
       case 'image':
         if (opts.images === false) return ''

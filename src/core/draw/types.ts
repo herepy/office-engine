@@ -66,6 +66,8 @@ export type DrawItem =
       glyphs: number[]
       /** how far the pen moves after each glyph, px */
       advances: number[]
+      /** px added after every character (CSS `letter-spacing`), already in `advances`: for backends that lay text out themselves */
+      letterSpacing?: number
       /** glyph offsets, px (right and up); absent when all are 0 */
       dx?: number[]
       dy?: number[]

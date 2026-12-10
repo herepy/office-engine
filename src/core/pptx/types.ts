@@ -28,6 +28,8 @@ export interface Box {
 export interface TRun {
   text: string
   sz: number
+  /** letter spacing in pt (OOXML `spc`), added after every character */
+  spc?: number
   b?: boolean
   i?: boolean
   u?: boolean

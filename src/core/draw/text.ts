@@ -15,6 +15,8 @@ export interface RunStyle {
   font: string
   /** px */
   size: number
+  /** px added after every character (CSS `letter-spacing`) */
+  letterSpacing?: number
   bold?: boolean
   italic?: boolean
   color: Rgba
@@ -103,8 +105,9 @@ async function measureRun(book: FontBook, run: ParaRun, opts: LayoutOptions): Pr
   const text = st.caps ? run.text.toUpperCase() : run.text
   const size = st.baseline ? st.size * 0.65 : st.size
   const rise = st.baseline ? (st.baseline / 100) * st.size : 0
+  const spacing = st.letterSpacing ?? 0
   const weight = st.bold ? 700 : 400
-  const m = await book.measure({ text, font: st.font, size, weight, italic: !!st.italic })
+  const m = await book.measure({ text, font: st.font, size, weight, italic: !!st.italic, letterSpacing: st.letterSpacing })
   const adv = new Float64Array(text.length)
   const starts = new Uint8Array(text.length)
   const pieces: Piece[] = []
@@ -141,7 +144,7 @@ async function measureRun(book: FontBook, run: ParaRun, opts: LayoutOptions): Pr
       for (let i = p.from; i < p.to; ) {
         const cp = text.codePointAt(i)!
         const code = stdCode(cp)
-        const w = (stdWidth(code, !!st.bold) * size) / 1000
+        const w = (stdWidth(code, !!st.bold) * size) / 1000 + spacing
         glyphs.push(code)
         advances.push(w)
         clusters.push(i)
@@ -444,6 +447,7 @@ function emit(items: DrawItem[], r: Measured, a: number, b: number, x: number, b
         font: p.font,
         glyphs,
         advances,
+        ...(st.letterSpacing ? { letterSpacing: st.letterSpacing } : {}),
         ...(p.dx ? { dx, dy } : {}),
         text,
         clusters,
