@@ -1,5 +1,19 @@
 # Fork changelog
 
+## 0.20.0-workaide.6
+
+- PPTX letter spacing is read and applied. `TRun` gains `spc` (pt); the parser reads `rPr/@spc` (1/100 pt) for a run
+  and for the levels it inherits from; `pptx/draw.ts` passes it as `RunStyle.letterSpacing` (px), which
+  `FontBook.measure` / `layoutText` already knew how to use, so widths, line breaking and glyph advances all carry it.
+- A text `DrawItem` carries `letterSpacing`, and `pageToSvg` writes `letter-spacing` on `<text>` next to the per-glyph
+  `x` list: rasterizers that ignore per-glyph `x` (librsvg, as used by `sharp`) lay the run out themselves and would
+  otherwise drop the spacing, while renderers that honor `x` position every glyph absolutely and leave the trailing
+  advance only.
+- The React editor applies `letter-spacing` to a run; the editor keeps `spc` through `styleOf` / `toTPara`, and the
+  write-back clones the original `rPr`, so an edit never drops it.
+- Known limits: kerning and ligatures in an SVG page still depend on the rasterizer's own shaping; `RunStyle` has no
+  letter spacing for DOCX, whose `spacing` is applied in the React view only.
+
 ## 0.20.0-workaide.4
 
 - `pptx.shapes` now resolves an operation's `top` id anywhere in the slide's shape tree, not only at the top of
