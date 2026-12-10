@@ -6,6 +6,9 @@ export interface Theme {
   colors: Record<string, string>
   major: string
   minor: string
+  /** the East Asian typefaces of the major and minor fonts (`+mj-ea`, `+mn-ea`); '' when the scheme names none */
+  majorEa: string
+  minorEa: string
   fillStyles: XEl[]
   bgFillStyles: XEl[]
   lineStyles: XEl[]
@@ -19,6 +22,8 @@ export const DEFAULT_THEME: Theme = {
   },
   major: 'Calibri Light',
   minor: 'Calibri',
+  majorEa: '',
+  minorEa: '',
   fillStyles: [],
   bgFillStyles: [],
   lineStyles: [],
@@ -42,6 +47,8 @@ export function parseTheme(root: XEl | undefined): Theme {
     colors,
     major: path(fs, 'majorFont', 'latin')?.a.typeface || DEFAULT_THEME.major,
     minor: path(fs, 'minorFont', 'latin')?.a.typeface || DEFAULT_THEME.minor,
+    majorEa: path(fs, 'majorFont', 'ea')?.a.typeface || DEFAULT_THEME.majorEa,
+    minorEa: path(fs, 'minorFont', 'ea')?.a.typeface || DEFAULT_THEME.minorEa,
     fillStyles: kid(fmt, 'fillStyleLst')?.c ?? [],
     bgFillStyles: kid(fmt, 'bgFillStyleLst')?.c ?? [],
     lineStyles: kids(kid(fmt, 'lnStyleLst'), 'ln'),

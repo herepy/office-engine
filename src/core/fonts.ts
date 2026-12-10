@@ -20,17 +20,46 @@ const MONO = /courier|mono|consolas|menlo|code/i
 
 const cache = new Map<string, string>()
 
-export function cssFont(name: string | undefined): string | undefined {
-  if (!name) return undefined
-  let v = cache.get(name)
-  if (v) return v
+/** the families a name stands for, in CSS order, and the generic family that ends its list */
+function cssFontParts(name: string): { families: string[]; generic: string } {
   const lower = name.toLowerCase()
   const generic = MONO.test(name) ? 'monospace' : SERIF.test(name) && !/sans/i.test(name) ? 'serif' : 'sans-serif'
   const alias = ALIASES[lower]
   // the name is quoted for CSS: without what would end the quote early (a quote, a backslash, a line break)
-  v = `"${name.replace(/["\\\u0000-\u001f]/g, '')}"${alias ? ', ' + alias : ''}, ${generic}`
+  const quoted = `"${name.replace(/["\\\u0000-\u001f]/g, '')}"`
+  return { families: alias ? [quoted, alias] : [quoted], generic }
+}
+
+export function cssFont(name: string | undefined): string | undefined {
+  if (!name) return undefined
+  let v = cache.get(name)
+  if (v) return v
+  const { families, generic } = cssFontParts(name)
+  v = `${families.join(', ')}, ${generic}`
   cache.set(name, v)
   return v
+}
+
+/**
+ * One CSS font-family list for the typefaces a run names (Latin, East Asian, complex script), in that order: a
+ * character is set in the first family that has it, as a browser sets it. The generic family is the first name's.
+ */
+export function cssFontStack(names: (string | undefined)[]): string | undefined {
+  const seen = new Set<string>()
+  const families: string[] = []
+  let generic: string | undefined
+  for (const name of names) {
+    if (!name) continue
+    const parts = cssFontParts(name)
+    generic ??= parts.generic
+    for (const family of parts.families) {
+      const key = familyKey(family)
+      if (seen.has(key)) continue
+      seen.add(key)
+      families.push(family)
+    }
+  }
+  return families.length ? `${families.join(', ')}, ${generic ?? 'sans-serif'}` : undefined
 }
 
 /**

@@ -1,7 +1,7 @@
 import { colorOf, officeHex, type ColorCtx } from '../color'
 import type { DocComment } from '../comments'
 import { readPptxComments, PptxComments, writePptxComments } from './comments'
-import { cssFont } from '../fonts'
+import { cssFont, cssFontStack } from '../fonts'
 import { OpcPackage, relOfType, relsOfType, type Rels } from '../opc'
 import { parseTheme, type Theme } from '../theme'
 import { emuToPx } from '../units'
@@ -123,6 +123,8 @@ interface RunProps {
   strike?: boolean
   color?: string
   font?: string
+  /** the typefaces a run names, each on its own: a run that names only one keeps the others it inherits */
+  typefaces?: { latin?: string; ea?: string; cs?: string }
   baseline?: number
   caps?: boolean
   hl?: string
@@ -691,11 +693,17 @@ class SlideRenderer {
     return { theme: this.theme, clrMap: this.clrMap, phClr }
   }
 
-  private font(typeface: string | undefined): string | undefined {
+  /** the name a typeface stands for: the theme's font for `+mj…` / `+mn…`, itself otherwise */
+  private typeface(typeface: string | undefined): string | undefined {
     if (!typeface) return undefined
-    if (typeface.startsWith('+mj')) return cssFont(this.theme.major)
-    if (typeface.startsWith('+mn')) return cssFont(this.theme.minor)
-    return cssFont(typeface)
+    if (typeface.startsWith('+mj')) return typeface.endsWith('-ea') ? this.theme.majorEa || this.theme.major : this.theme.major
+    if (typeface.startsWith('+mn')) return typeface.endsWith('-ea') ? this.theme.minorEa || this.theme.minor : this.theme.minor
+    return typeface
+  }
+
+  private font(typeface: string | undefined): string | undefined {
+    const name = this.typeface(typeface)
+    return name ? cssFont(name) : undefined
   }
 
   // ---- fills & lines --------------------------------------------------------
@@ -809,9 +817,20 @@ class SlideRenderer {
     }
     const hl = colorOf(kid(rPr, 'highlight'), this.cc())
     if (hl) out.hl = hl
-    const latin = kid(rPr, 'latin')?.a.typeface ?? kid(rPr, 'ea')?.a.typeface
-    const f = this.font(latin)
-    if (f) out.font = f
+    // a run's typefaces are kept apart, so that one that names only the East Asian or the complex-script font keeps
+    // the Latin one it inherits; the CSS list has them all, for a character to be set in the first family that has it
+    const latin = kid(rPr, 'latin')?.a.typeface
+    const ea = kid(rPr, 'ea')?.a.typeface
+    const cs = kid(rPr, 'cs')?.a.typeface
+    if (latin || ea || cs) {
+      const typefaces = { ...out.typefaces }
+      if (latin) typefaces.latin = this.typeface(latin)
+      if (ea) typefaces.ea = this.typeface(ea)
+      if (cs) typefaces.cs = this.typeface(cs)
+      out.typefaces = typefaces
+      const f = cssFontStack([typefaces.latin, typefaces.ea, typefaces.cs])
+      if (f) out.font = f
+    }
     return out
   }
 
