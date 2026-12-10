@@ -5,6 +5,7 @@ import type { Block, EditResult, Paragraph, StyleSetResult } from '../src/core/d
 import { ZipArchive } from '../src/core/zip'
 import { BlobSource } from '../src/core/source'
 import { rebuildZip, writeZip } from '../src/core/zipwrite'
+import { blankPptx } from '../src/core/convert'
 
 const S = (n: string) => `${import.meta.dir}/../playground/public/samples/${n}`
 const file = (n: string) => Bun.file(S(n)) as unknown as Blob
@@ -469,6 +470,140 @@ describe('pptx full editing', () => {
     const shapes: any = await re.call('pptx.slide', [4])
     expect(shapes.els.some((e: any) => e.text?.paras[0]?.runs[0]?.text === 'New text')).toBe(true)
     void info
+  })
+})
+
+// ---------------------------------------------------------------- shapes inside groups
+
+const emuPx = (px: number) => String(Math.round(px * 9525))
+
+function groupSpXml(id: number, x: number, y: number, w: number, h: number, cx: number, cy: number, cw: number, ch: number, kids: string) {
+  return (
+    `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+    `<p:grpSpPr><a:xfrm><a:off x="${emuPx(x)}" y="${emuPx(y)}"/><a:ext cx="${emuPx(w)}" cy="${emuPx(h)}"/>` +
+    `<a:chOff x="${emuPx(cx)}" y="${emuPx(cy)}"/><a:chExt cx="${emuPx(cw)}" cy="${emuPx(ch)}"/></a:xfrm></p:grpSpPr>${kids}</p:grpSp>`
+  )
+}
+
+function groupShapeXml(id: number, x: number, y: number, w: number, h: number, text: string) {
+  return (
+    `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Shape ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+    `<p:spPr><a:xfrm><a:off x="${emuPx(x)}" y="${emuPx(y)}"/><a:ext cx="${emuPx(w)}" cy="${emuPx(h)}"/></a:xfrm>` +
+    `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></p:spPr>` +
+    `<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`
+  )
+}
+
+/**
+ * A blank deck whose one slide has: group 17 (page 100,50, 2× scale) with shape 16 and 31, and inside it
+ * group 18 (child box 100,50, scaled 2× again) with shape 19. Page boxes: 16 → 120,70,100,100;
+ * 31 → 140,90,80,80; 19 → 320,170,40,20.
+ */
+async function groupedDeck() {
+  const zip = await ZipArchive.open(new BlobSource(await blankPptx()))
+  const path = 'ppt/slides/slide1.xml'
+  const xml = (await zip.text(path))!
+  const inner = groupSpXml(18, 100, 50, 100, 50, 0, 0, 50, 25, groupShapeXml(19, 5, 5, 20, 10, 'nineteen'))
+  const group = groupSpXml(17, 100, 50, 400, 200, 0, 0, 200, 100, groupShapeXml(16, 10, 10, 50, 50, 'sixteen') + groupShapeXml(31, 20, 20, 40, 40, 'thirty-one') + inner)
+  return { blob: await rebuildZip(zip, new Map([[path, xml.replace('</p:spTree>', group + '</p:spTree>')]])), path }
+}
+
+describe('pptx shapes inside groups', () => {
+  async function open() {
+    const { blob, path } = await groupedDeck()
+    const engine = new Engine(() => {})
+    await engine.open(blob, {})
+    const slide = () => engine.call('pptx.slide', [0]) as Promise<any>
+    return { engine, path, slide }
+  }
+  const el = (model: any, sid: number) => model.els.find((e: any) => e.sid === sid)
+  const savedXml = async (engine: Engine, path: string) => partText((await engine.call('save', [])) as Blob, path)
+
+  test('a group child is found by its own id: xfrm in page pixels lands where it was asked', async () => {
+    const { engine, slide, path } = await open()
+    const m = await slide()
+    expect(el(m, 16).top).toBe(17)
+    expect(Math.round(el(m, 16).box.x)).toBe(120)
+    expect(Math.round(el(m, 19).box.x)).toBe(320)
+    expect(Math.round(el(m, 19).box.y)).toBe(170)
+    const after: any = await engine.call('pptx.shapes', [0, [{ op: 'xfrm', top: 16, box: { x: 140, y: 90, w: 120, h: 60 } }]])
+    const box = el(after, 16).box
+    expect(box.x).toBeCloseTo(140, 1)
+    expect(box.y).toBeCloseTo(90, 1)
+    expect(box.w).toBeCloseTo(120, 1)
+    expect(box.h).toBeCloseTo(60, 1)
+    // written in the group's child space: half of it, at 20,20 inside the group
+    const xml = (await savedXml(engine, path))!
+    expect(xml).toContain('<a:off x="190500" y="190500"/>')
+    expect(xml).toContain('<a:ext cx="571500" cy="285750"/>')
+  })
+
+  test('two levels deep: the page box is undone through both groups', async () => {
+    const { engine, path } = await open()
+    const after: any = await engine.call('pptx.shapes', [0, [{ op: 'xfrm', top: 19, box: { x: 310, y: 160, w: 80, h: 40 } }]])
+    const box = el(after, 19).box
+    expect(box.x).toBeCloseTo(310, 1)
+    expect(box.y).toBeCloseTo(160, 1)
+    expect(box.w).toBeCloseTo(80, 1)
+    expect(box.h).toBeCloseTo(40, 1)
+    const xml = (await savedXml(engine, path))!
+    // the outer and inner groups keep their own placement; the shape holds 2.5 px in the inner child space
+    expect(xml.match(/<a:off x="952500" y="476250"\/>/g)!.length).toBe(2)
+    expect(xml).toContain('<a:off x="23813" y="23813"/>')
+  })
+
+  test('fill and line reach the shape, not its group', async () => {
+    const { engine, path } = await open()
+    const m: any = await engine.call('pptx.shapes', [0, [
+      { op: 'fill', top: 16, color: '#ff0000' },
+      { op: 'line', top: 19, color: '#00ff00', w: 3, dash: 'dash' },
+    ]])
+    expect(el(m, 16).fill.c).toBe('#ff0000')
+    expect(el(m, 19).stroke).toMatchObject({ c: '#00ff00' })
+    expect(el(m, 19).stroke.w).toBeCloseTo(4, 0)
+    const xml = (await savedXml(engine, path))!
+    expect(xml).toContain('FF0000')
+    expect(xml).toContain('00FF00')
+    expect(xml).toContain('prstDash val="dash"')
+  })
+
+  test('delete and order work between the siblings of the group', async () => {
+    const { engine, path } = await open()
+    const sids = async () => {
+      const m: any = await engine.call('pptx.slide', [0])
+      return m.els.filter((e: any) => e.top === 17).map((e: any) => e.sid)
+    }
+    expect(await sids()).toEqual([16, 31, 19])
+    await engine.call('pptx.shapes', [0, [{ op: 'order', top: 31, to: 'front' }]])
+    expect(await sids()).toEqual([16, 19, 31])
+    const m: any = await engine.call('pptx.shapes', [0, [{ op: 'delete', top: 31 }]])
+    expect(el(m, 31)).toBeUndefined()
+    const xml = (await savedXml(engine, path))!
+    expect(xml).not.toContain('id="31"')
+    expect(xml.match(/<p:grpSp>/g)!.length).toBe(2)
+    expect(xml).toContain('id="16"')
+  })
+
+  test('duplicate stays in the group: a new unique id, the page offset asked for', async () => {
+    const { engine, path } = await open()
+    const m: any = await engine.call('pptx.shapes', [0, [{ op: 'duplicate', top: 16, dx: 16, dy: 8 }]])
+    const group = m.els.filter((e: any) => e.top === 17)
+    expect(group.map((e: any) => e.sid)).toEqual([16, 32, 31, 19])
+    const copy = el(m, 32)
+    expect(Math.round(copy.box.x)).toBe(136)
+    expect(Math.round(copy.box.y)).toBe(78)
+    // 16 px on the page is 8 px in the group; the two ids are both in the file, one in the group
+    expect(Math.round(el(m, 16).box.x)).toBe(120)
+    const xml = (await savedXml(engine, path))!
+    expect(xml).toContain('id="32"')
+    expect(xml.match(/<p:grpSp>/g)!.length).toBe(2)
+  })
+
+  test('an id that is not there changes nothing and does not throw', async () => {
+    const { engine, slide } = await open()
+    const before = await slide()
+    const after: any = await engine.call('pptx.shapes', [0, [{ op: 'delete', top: 999 }, { op: 'fill', top: 998, color: '#00ff00' }]])
+    expect(after.els.length).toBe(before.els.length)
   })
 })
 

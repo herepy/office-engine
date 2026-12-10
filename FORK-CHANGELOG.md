@@ -1,5 +1,19 @@
 # Fork changelog
 
+## 0.20.0-workaide.4
+
+- `pptx.shapes` now resolves an operation's `top` id anywhere in the slide's shape tree, not only at the top of
+  `p:spTree`: the `cNvPr` ids of `sp` / `cxnSp` / `pic` / `graphicFrame` / `grpSp` inside any depth of `p:grpSp` are
+  found, with the slide's own shapes still taking precedence.
+- `xfrm` and `duplicate` still take page pixels and are written back through every enclosing group's translation and
+  scale (outermost first), the transform the parser flattens groups with. `delete`, `order` and `duplicate` act on the
+  shape's direct container, so a group child stays in its group.
+- Unchanged: the `pptx.shapes` protocol, `SlideEl.top` / `sid`, rendering and `pptx.slide` output; an id that is not
+  there is still skipped silently (the collaboration path relies on that).
+- Known limits: `pic` and `graphicFrame` inside a group still have no `sid` (the parser gives one to `sp` only), so
+  they are reached through their group's id; group rotation / flipping is not modelled, neither when reading nor when
+  writing a child box back; `insert` still adds to the top-level `p:spTree`; a zero-sized group cannot be inverted.
+
 ## 0.20.0-workaide.3
 
 - Exported `paraSpec`, `inlineSpec` and `tableSpec` from `@p10node/office-engine/core`, and added

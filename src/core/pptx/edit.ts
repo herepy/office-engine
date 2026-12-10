@@ -8,7 +8,7 @@ import {
   clone, el, getAttr, relIdAttrs, isNode, kidOf, kidsOf, local, parseRaw, prefixOf, removeKids, rootEl, serialize, setAttr, setOrdered, walkOoxml,
   escAttr, escText, type RChild, type RNode,
 } from '../raw'
-import { EMU_PER_PX } from '../units'
+import { EMU_PER_PX, emuToPx } from '../units'
 import { slideHidden, type PartPatch, type PptxPresentation } from './parser'
 import { COMMENT_EXT_RE, isCommentRel } from './comments'
 import type { Box, PresentationMeta, ShapeOp, SlideModel, SlideOp } from './types'
@@ -49,6 +49,86 @@ function maxId(nodes: RChild[]): number {
     })
   }
   return max
+}
+
+/** the elements `pptx.shapes` finds by id: shapes, not the parts of one */
+const SHAPE_KINDS = new Set(['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp'])
+
+const attrNum = (n: RNode, name: string, d = 0): number => {
+  const v = getAttr(n, name)
+  if (v === undefined || v === '') return d
+  const x = Number(v)
+  return Number.isFinite(x) ? x : d
+}
+
+/** a group's mapping of its children to page coordinates, read the way the parser reads it */
+type GrpXf = { ox: number; oy: number; cx: number; cy: number; sx: number; sy: number }
+
+function grpXf(g: RNode): GrpXf | undefined {
+  const x = kidOf(kidOf(g, 'grpSpPr'), 'xfrm')
+  const off = kidOf(x, 'off')
+  const ext = kidOf(x, 'ext')
+  // no placement: the parser walks the children as they are
+  if (!off || !ext) return undefined
+  const chOff = kidOf(x, 'chOff')
+  const chExt = kidOf(x, 'chExt')
+  const chCx = chExt ? attrNum(chExt, 'cx') : 0
+  const chCy = chExt ? attrNum(chExt, 'cy') : 0
+  return {
+    ox: emuToPx(attrNum(off, 'x')),
+    oy: emuToPx(attrNum(off, 'y')),
+    cx: emuToPx(chOff ? attrNum(chOff, 'x') : 0),
+    cy: emuToPx(chOff ? attrNum(chOff, 'y') : 0),
+    sx: chCx ? attrNum(ext, 'cx') / chCx : 1,
+    sy: chCy ? attrNum(ext, 'cy') / chCy : 1,
+  }
+}
+
+type ShapeHit = { node: RNode; parent: RNode; index: number; chain: GrpXf[] }
+
+/** depth first, the way `walkOoxml` walks; `chain` holds the groups around the element, outermost first */
+function findIn(parent: RNode, id: number, chain: GrpXf[]): ShapeHit | undefined {
+  for (let i = 0; i < parent.c.length; i++) {
+    const c = parent.c[i]
+    if (!isNode(c) || !SHAPE_KINDS.has(local(c.q))) continue
+    if (idOf(c) === id) return { node: c, parent, index: i, chain }
+    if (local(c.q) === 'grpSp') {
+      const g = grpXf(c)
+      const hit = findIn(c, id, g ? [...chain, g] : chain)
+      if (hit) return hit
+    }
+  }
+  return undefined
+}
+
+/** a shape by its `cNvPr` id: the slide's own shapes first, then any depth of group */
+function shapeHit(tree: RNode, id: number): ShapeHit | undefined {
+  for (let i = 0; i < tree.c.length; i++) {
+    const c = tree.c[i]
+    if (isNode(c) && SHAPE_KINDS.has(local(c.q)) && idOf(c) === id) return { node: c, parent: tree, index: i, chain: [] }
+  }
+  for (let i = 0; i < tree.c.length; i++) {
+    const c = tree.c[i]
+    if (!isNode(c) || local(c.q) !== 'grpSp') continue
+    const g = grpXf(c)
+    const hit = findIn(c, id, g ? [g] : [])
+    if (hit) return hit
+  }
+  return undefined
+}
+
+/** page coordinates to the coordinates of a group child: page = T_outer(T_inner(child)), so the outer group is undone first */
+function toChild(chain: GrpXf[], box: Box): Box {
+  let { x, y, w, h } = box
+  for (const g of chain) {
+    const sx = g.sx || 1
+    const sy = g.sy || 1
+    x = g.cx + (x - g.ox) / sx
+    y = g.cy + (y - g.oy) / sy
+    w /= sx
+    h /= sy
+  }
+  return { ...box, x, y, w, h }
 }
 
 function aPrefix(nodes: RChild[]): string {
@@ -201,10 +281,6 @@ export async function addSlideImage(pres: PptxPresentation, index: number, bytes
 
 export function shapeOps(pres: PptxPresentation, index: number, ops: ShapeOp[]): Promise<SlideModel> {
   return editSlide(pres, index, (nodes, tree, A, P) => {
-    const find = (top: number) => {
-      const i = tree.c.findIndex((c) => isNode(c) && idOf(c) === top)
-      return i >= 0 ? { node: tree.c[i] as RNode, i } : undefined
-    }
     for (const op of ops) {
       if (op.op === 'insert') {
         const id = maxId(nodes) + 1
@@ -225,28 +301,29 @@ export function shapeOps(pres: PptxPresentation, index: number, ops: ShapeOp[]):
         if (body) setAttr(body, 'anchor', op.anchor)
         continue
       }
-      const hit = find(op.top)
+      const hit = shapeHit(tree, op.top)
       if (!hit) continue
-      const { node, i } = hit
+      const { node, parent, index: at, chain } = hit
       switch (op.op) {
         case 'xfrm':
-          setXfrm(node, op.box, A, P)
+          // the caller works in page pixels: a group child's own xfrm lives in its parent's child space
+          setXfrm(node, toChild(chain, op.box), A, P)
           break
         case 'delete':
-          tree.c.splice(i, 1)
+          parent.c.splice(at, 1)
           break
         case 'order': {
-          const shapes = () => tree.c.map((c, k) => (isNode(c) && !/^(nvGrpSpPr|grpSpPr|extLst)$/.test(local(c.q)) ? k : -1)).filter((k) => k >= 0)
+          const shapes = () => parent.c.map((c, k) => (isNode(c) && !/^(nvGrpSpPr|grpSpPr|extLst)$/.test(local(c.q)) ? k : -1)).filter((k) => k >= 0)
           const before = shapes()
-          const pos = before.indexOf(i)
-          tree.c.splice(i, 1)
+          const pos = before.indexOf(at)
+          parent.c.splice(at, 1)
           const rest = shapes()
-          if (op.to === 'front') tree.c.splice(rest.length ? rest[rest.length - 1] + 1 : tree.c.length, 0, node)
-          else if (op.to === 'back') tree.c.splice(rest.length ? rest[0] : tree.c.length, 0, node)
+          if (op.to === 'front') parent.c.splice(rest.length ? rest[rest.length - 1] + 1 : parent.c.length, 0, node)
+          else if (op.to === 'back') parent.c.splice(rest.length ? rest[0] : parent.c.length, 0, node)
           else {
             // one step: swap with the neighbour shape
             const to = op.to === 'forward' ? Math.min(rest.length, pos + 1) : Math.max(0, pos - 1)
-            tree.c.splice(to < rest.length ? rest[to] : rest.length ? rest[rest.length - 1] + 1 : tree.c.length, 0, node)
+            parent.c.splice(to < rest.length ? rest[to] : rest.length ? rest[rest.length - 1] + 1 : parent.c.length, 0, node)
           }
           break
         }
@@ -264,11 +341,14 @@ export function shapeOps(pres: PptxPresentation, index: number, ops: ShapeOp[]):
             })
             return o
           })()
+          // dx/dy are page pixels; the copy's off is in the child space of the groups it sits in
+          const sx = chain.reduce((s, g) => s * (g.sx || 1), 1)
+          const sy = chain.reduce((s, g) => s * (g.sy || 1), 1)
           if (off) {
-            setAttr(off, 'x', String(Number(getAttr(off, 'x') ?? 0) + Math.round((op.dx ?? 16) * EMU_PER_PX)))
-            setAttr(off, 'y', String(Number(getAttr(off, 'y') ?? 0) + Math.round((op.dy ?? 16) * EMU_PER_PX)))
+            setAttr(off, 'x', String(Number(getAttr(off, 'x') ?? 0) + Math.round((op.dx ?? 16) * EMU_PER_PX / sx)))
+            setAttr(off, 'y', String(Number(getAttr(off, 'y') ?? 0) + Math.round((op.dy ?? 16) * EMU_PER_PX / sy)))
           }
-          tree.c.splice(i + 1, 0, copy)
+          parent.c.splice(at + 1, 0, copy)
           break
         }
         case 'fill':
