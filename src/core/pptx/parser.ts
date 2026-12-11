@@ -69,6 +69,17 @@ function isMathRaw(n: RNode): boolean {
   return local(n.q) === 'm' && (!!kidOf(n, 'oMath') || !!kidOf(n, 'oMathPara'))
 }
 
+/** the first `a:rPr` inside an equation: the size and colour its runs are drawn in */
+function firstMathRunPr(el: XEl): XEl | undefined {
+  for (const c of el.c ?? []) {
+    // `m:rPr` (an OMML run's own properties) has the same local name: a DrawingML one names a size, a language or a fill
+    if (c.n === 'rPr' && (c.a.sz !== undefined || c.a.lang !== undefined || kid(c, 'latin') !== undefined || kid(c, 'solidFill') !== undefined)) return c
+    const found = firstMathRunPr(c)
+    if (found) return found
+  }
+  return undefined
+}
+
 /**
  * A paragraph's runs as the slide model counts them: an `mc:AlternateContent` holding one equation stands for that
  * equation (the whole node is kept and written back), anything else for its first `mc:Choice`'s runs.
@@ -1011,7 +1022,9 @@ class SlideRenderer {
         const src: [number, number] | undefined = c.n === 'r' || c.n === 'fld' || c.n === 'br' || math ? (gm ? gm[pi]?.runs[j++] : [pi, j++]) : undefined
         if (math) {
           const ref = mathRefOf(c)
-          const rp = this.readRun(undefined, { ...L.r })
+          // the formula's own run properties (size and colour) live on the first a:rPr inside it; without them a
+          // display formula on a dark card is drawn in the page's default black
+          const rp = this.readRun(firstMathRunPr(c), { ...L.r })
           const endR = this.readRun(kid(p, 'endParaRPr'), { ...L.r })
           runs.push({
             text: ref.text,

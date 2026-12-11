@@ -1,5 +1,15 @@
 # Fork changelog
 
+## 0.20.0-workaide.9
+
+- The standalone worker (`dist/office-engine.worker.js`) is one file again: its lazy chunks (MathJax among them) are
+  inlined. A host serves that worker by itself (workaide does), so a chunk left beside it would never be fetched and a
+  display formula would quietly fall back to its linear text in the worker-rendered preview.
+- A formula is drawn in the size and colour its own `a:rPr` names (the first one inside the equation), not in the
+  paragraph's default: a 30 pt green display formula on a dark card is drawn that way, not 18 pt black.
+- Cost: the worker is ~3.4 MB (~1.1 MB gzip) instead of 1.8 MB plus a 1.4 MB chunk; it loads when a document opens.
+- Known limits: the library build (`engine.js`, `core.js`) still splits the same chunks, which its host serves as usual.
+
 ## 0.20.0-workaide.8
 
 - PPTX Office Math (`a14:m`, the equation PowerPoint keeps in an `mc:Choice`) is read: a run of a paragraph becomes a
