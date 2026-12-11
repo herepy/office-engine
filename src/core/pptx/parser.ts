@@ -6,6 +6,7 @@ import { OpcPackage, relOfType, relsOfType, type Rels } from '../opc'
 import { parseTheme, type Theme } from '../theme'
 import { emuToPx } from '../units'
 import { decodeXml, kid, kids, num, path, textOf, type XEl } from '../xml'
+import { isMathEl, mathRefOf } from '../math/omml-read'
 import { chartKeys, MAX_READ_POINTS, pointBudget, readSavedChart, showable, type ChartModel } from '../xlsx/chart'
 import type { Box, Fill, PParaSpec, PresentationMeta, PRunSet, SlideEl, SlideModel, Stroke, TCell, TextBody, TPara, TRun } from './types'
 import {
@@ -61,6 +62,35 @@ function findCell(nodes: RChild[], sid: number, cell: [number, number]): RNode |
     return !!tbl
   })
   return tbl ? kidsOf(kidsOf(tbl, 'tr')[cell[0]], 'tc')[cell[1]] : undefined
+}
+
+/** `a14:m` in the raw XML: a name of `m` holding an `m:oMath` (a matrix `m:m` does not) */
+function isMathRaw(n: RNode): boolean {
+  return local(n.q) === 'm' && (!!kidOf(n, 'oMath') || !!kidOf(n, 'oMathPara'))
+}
+
+/**
+ * A paragraph's runs as the slide model counts them: an `mc:AlternateContent` holding one equation stands for that
+ * equation (the whole node is kept and written back), anything else for its first `mc:Choice`'s runs.
+ */
+function paraRuns(p: RNode | undefined): { node: RNode; math: boolean }[] {
+  const out: { node: RNode; math: boolean }[] = []
+  const take = (c: RNode) => {
+    const l = local(c.q)
+    if (l === 'r' || l === 'br' || l === 'fld') out.push({ node: c, math: false })
+    else if (isMathRaw(c)) out.push({ node: c, math: true })
+  }
+  for (const c of p?.c ?? []) {
+    if (!isNode(c)) continue
+    if (local(c.q) !== 'AlternateContent') {
+      take(c)
+      continue
+    }
+    const inner = (kidsOf(c, 'Choice')[0]?.c ?? []).filter(isNode)
+    if (inner.length === 1 && isMathRaw(inner[0])) out.push({ node: c, math: true })
+    else inner.forEach(take)
+  }
+  return out
 }
 
 /** key of a text target (a shape, or a table cell of a graphic frame) */
@@ -578,10 +608,21 @@ export class PptxPresentation {
       else shape.c.push(txBody)
       shape.self = false
     }
-    const origRuns = origParas.map((op) => kidsOf(op).filter((c) => ['r', 'br', 'fld'].includes(local(c.q))))
+    const origRuns = origParas.map((op) => paraRuns(op))
     const map: GenPara[] = []
     const out: RNode[] = paras.map((spec) => {
       const tpl = spec.k !== undefined ? origParas[spec.k] : origParas[origParas.length - 1]
+      // a formula whose original node is gone: the paragraph stays as it was, never rewritten without it
+      const lost = spec.runs.some((run) => {
+        if (!run.math) return false
+        const r = run.src ? origRuns[run.src[0]]?.[run.src[1]] : undefined
+        return !r?.math
+      })
+      if (lost) {
+        const k = spec.k ?? origParas.length - 1
+        map.push({ k: spec.k, runs: (origRuns[k] ?? []).map((_, j) => [k, j] as [number, number]) })
+        return tpl ? clone(tpl) : el(A + 'p')
+      }
       const node = el(A + 'p')
       const tplPPr = kidOf(tpl, 'pPr')
       const wants = spec.algn || spec.lvl !== undefined || spec.bullet || spec.lnPct
@@ -591,13 +632,21 @@ export class PptxPresentation {
       const end = kidOf(tpl, 'endParaRPr')
       const gp: GenPara = { k: spec.k, runs: [] }
       const baseRPr = (src?: [number, number]) => {
-        const r = src ? origRuns[src[0]]?.[src[1]] : undefined
+        const r = src ? origRuns[src[0]]?.[src[1]]?.node : undefined
         const rp: RNode | undefined = kidOf(r, 'rPr') ?? (end ? { ...clone(end), q: A + 'rPr' } : undefined)
         return rp ? clone(rp) : el(A + 'rPr', { lang: 'en-US', dirty: '0' })
       }
       for (const run of spec.runs) {
+        if (run.math) {
+          const r = run.src ? origRuns[run.src[0]]?.[run.src[1]] : undefined
+          if (r?.math) {
+            node.c.push(clone(r.node))
+            gp.runs.push(run.src!)
+          }
+          continue
+        }
         if (run.fld && run.src) {
-          const f = origRuns[run.src[0]]?.[run.src[1]]
+          const f = origRuns[run.src[0]]?.[run.src[1]]?.node
           if (f) {
             node.c.push(clone(f))
             gp.runs.push(run.src)
@@ -907,7 +956,8 @@ class SlideRenderer {
   ): TextBody | undefined {
     if (!txBody) return undefined
     const paras = kids(txBody, 'p')
-    const empty = !paras.some((p) => p.c.some((c) => c.n === 'r' || c.n === 'fld'))
+    const hasMath = (p: XEl) => p.c.some((c) => isMathEl(c))
+    const empty = !paras.some((p) => p.c.some((c) => c.n === 'r' || c.n === 'fld') || hasMath(p))
     if (empty && sid === undefined) return undefined
     const gm = sid !== undefined ? this.pres.genMap(this.slide.path, sid, cell) : undefined
     const m = this.master
@@ -957,8 +1007,22 @@ class SlideRenderer {
       const runs: TRun[] = []
       let j = 0
       for (const c of p.c) {
-        const src: [number, number] | undefined = c.n === 'r' || c.n === 'fld' || c.n === 'br' ? (gm ? gm[pi]?.runs[j++] : [pi, j++]) : undefined
-        if (c.n === 'r' || c.n === 'fld') {
+        const math = isMathEl(c)
+        const src: [number, number] | undefined = c.n === 'r' || c.n === 'fld' || c.n === 'br' || math ? (gm ? gm[pi]?.runs[j++] : [pi, j++]) : undefined
+        if (math) {
+          const ref = mathRefOf(c)
+          const rp = this.readRun(undefined, { ...L.r })
+          const endR = this.readRun(kid(p, 'endParaRPr'), { ...L.r })
+          runs.push({
+            text: ref.text,
+            sz: (rp.sz ?? endR.sz ?? 18) * fontScale,
+            i: true,
+            color: rp.color,
+            font: '"Cambria Math", "STIX Two Math", serif',
+            math: ref,
+            src,
+          })
+        } else if (c.n === 'r' || c.n === 'fld') {
           const rp = this.readRun(kid(c, 'rPr'), { ...L.r })
           let text = textOf(kid(c, 't'))
           if (c.n === 'fld' && c.a.type === 'slidenum') text = String(this.index + 1)
@@ -1012,7 +1076,19 @@ class SlideRenderer {
       }
     })
     const anchor = bodyAttrs.anchor === 'ctr' ? 'ctr' : bodyAttrs.anchor === 'b' ? 'b' : 't'
-    return { anchor, ins, wrap: bodyAttrs.wrap !== 'none', vert: bodyAttrs.vert && bodyAttrs.vert !== 'horz' ? bodyAttrs.vert : undefined, paras: out, empty: empty || undefined }
+    // a shape that holds one formula and nothing else: an SVG page typesets it rather than its linear text
+    const maths = out.flatMap((p) => p.runs.filter((r) => r.math))
+    const filled = out.filter((p) => p.runs.some((r) => r.math || r.br || r.text))
+    const blockMath = maths.length === 1 && filled.length === 1 && filled[0]?.runs.filter((r) => !r.br).length === 1 ? { ...maths[0].math!, display: true } : undefined
+    return {
+      anchor,
+      ins,
+      wrap: bodyAttrs.wrap !== 'none',
+      vert: bodyAttrs.vert && bodyAttrs.vert !== 'horz' ? bodyAttrs.vert : undefined,
+      paras: out,
+      ...(blockMath ? { blockMath } : {}),
+      empty: empty || undefined,
+    }
   }
 
   // ---- shape tree ----------------------------------------------------------------

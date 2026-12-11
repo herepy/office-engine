@@ -3,8 +3,9 @@
  * (`SlideView`), text laid out in the host's font files. A PDF or SVG backend paints the page.
  */
 import type { FontBook } from '../font/book'
-import { ellipsePath, multiply, parseColor, parsePath, rectPath, rotate, roundRectPath, translate, IDENTITY } from '../draw/path'
+import { ellipsePath, multiply, parseColor, parsePath, rectPath, rotate, roundRectPath, scale, translate, IDENTITY } from '../draw/path'
 import { sniffImage } from '../draw/image'
+import { mathItems } from '../draw/math'
 import { svgItems } from '../draw/svg-in'
 import { layoutParagraphs, type ParaSpec, type RunStyle } from '../draw/text'
 import { renderChart } from '../xlsx/chart-svg'
@@ -266,6 +267,32 @@ class SlideDrawer {
   /** a shape's text in its box (box-local px): insets, vertical anchor, vertical text turned */
   private async text(t: TextBody, w: number, h: number): Promise<DrawItem[]> {
     if (t.empty) return []
+    if (t.blockMath) {
+      const m = await this.mathBlock(t, w, h)
+      if (m) return m
+    }
+    return this.textLayout(t, w, h)
+  }
+
+  /** a shape that holds one formula: the typeset equation, or its linear text when it cannot be laid out */
+  private async mathBlock(t: TextBody, w: number, h: number): Promise<DrawItem[] | null> {
+    const [l, top, r, b] = t.ins
+    const p = t.paras.find((x) => x.runs.some((run) => run.math)) ?? t.paras[0]
+    const run = p?.runs.find((x) => x.math)
+    if (!t.blockMath) return null
+    const sizePx = (run?.sz ?? p?.endSz ?? 18) * PT
+    const color = parseColor(run?.color) ?? BLACK
+    const m = await mathItems(t.blockMath, { sizePx, color, fonts: this.opts.fonts, onMissing: (f) => this.missing(f) })
+    if (!m) return null
+    const roomW = Math.max(0, w - l - r)
+    const roomH = Math.max(0, h - top - b)
+    const k = Math.min(1, m.w > roomW ? roomW / m.w : 1, m.h > roomH ? roomH / m.h : 1)
+    const x = l + (p?.algn === 'center' ? (roomW - m.w * k) / 2 : p?.algn === 'right' ? roomW - m.w * k : 0)
+    const y = top + (t.anchor === 'ctr' ? (roomH - m.h * k) / 2 : t.anchor === 'b' ? roomH - m.h * k : 0)
+    return [{ t: 'group', transform: multiply(translate(x, y), scale(k)), items: m.items }]
+  }
+
+  private async textLayout(t: TextBody, w: number, h: number): Promise<DrawItem[]> {
     const [l, top, r, b] = t.ins
     const vertical = t.vert === 'vert' || t.vert === 'eaVert' || t.vert === 'vert270' || t.vert === 'mongolianVert' || t.vert === 'wordArtVertRtl'
     // vertical text is laid out across the box's height, then turned

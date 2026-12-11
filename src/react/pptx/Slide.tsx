@@ -72,7 +72,7 @@ export function TextView({ text, flow, edit }: { text: TextBody; flow?: boolean;
   return (
     <div
       ref={edit?.root}
-      className={(text.wrap ? 'de-txt' : 'de-txt de-nowrap') + (edit ? ' de-txt-edit' : '')}
+      className={(text.wrap ? 'de-txt' : 'de-txt de-nowrap') + (edit ? ' de-txt-edit' : '') + (text.blockMath ? ' de-math-block' : '')}
       style={style}
       data-placeholder={str.pptx.placeholder}
       contentEditable={edit ? true : undefined}
@@ -93,7 +93,24 @@ export function TextView({ text, flow, edit }: { text: TextBody; flow?: boolean;
         let o = 0
         const nodes: ReactNode[] = p.runs.map((r, k) => {
           const at = o
-          o += r.fld ? 1 : r.br ? 1 : r.text.length
+          o += r.math ? 1 : r.fld ? 1 : r.br ? 1 : r.text.length
+          if (r.math) {
+            const style = runStyle(r)
+            // an equation is an object of its own: the caret stops before or after it, never inside
+            if (edit)
+              return (
+                <span key={k} data-o={at} data-obj="" contentEditable={false} style={style} className="de-math-text">
+                  {r.math.text || '\u200B'}
+                </span>
+              )
+            if (r.math.mathml)
+              return <span key={k} data-o={at} data-obj="" data-math="1" className="de-math" style={style} dangerouslySetInnerHTML={{ __html: r.math.mathml }} />
+            return (
+              <span key={k} data-o={at} data-obj="" data-math-fallback="1" style={style}>
+                {r.math.text || '\u200B'}
+              </span>
+            )
+          }
           if (edit) {
             if (r.fld)
               return (

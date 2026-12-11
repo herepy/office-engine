@@ -25,6 +25,21 @@ export interface Box {
   flipV?: boolean
 }
 
+/**
+ * An Office Math equation of a slide (`a14:m`): an object that is not edited as text and whose OMML the file keeps.
+ * `mathml` is what the views draw; `text` is the linear form (fallback, search, an SVG page).
+ */
+export interface MathRef {
+  /** linear form, e.g. `C/N`; empty when the OMML says nothing readable */
+  text: string
+  /** a formula of its own (`m:oMathPara`, or the only thing a shape holds) */
+  display: boolean
+  /** fingerprint of the OMML, the key render caches are held by */
+  key: string
+  /** `<math xmlns=…>` markup; absent when the OMML could not be read */
+  mathml?: string
+}
+
 export interface TRun {
   text: string
   sz: number
@@ -43,6 +58,8 @@ export interface TRun {
   br?: boolean
   /** slide field (number/date): kept as an object when editing */
   fld?: boolean
+  /** an Office Math equation (an `a14:m`): an atomic object; `text` holds its linear form */
+  math?: MathRef
   /** [paragraph, run] index in the original shape XML */
   src?: [number, number]
 }
@@ -72,6 +89,8 @@ export interface TextBody {
   wrap: boolean
   vert?: string
   paras: TPara[]
+  /** the shape holds one formula and nothing else: an SVG page typesets it, not the linear text */
+  blockMath?: MathRef
   /** placeholder without text (editable, invisible when viewing) */
   empty?: boolean
 }
@@ -159,6 +178,8 @@ export interface PRunSpec {
   src?: [number, number]
   set?: PRunSet
   fld?: boolean
+  /** an Office Math object (`a14:m`): written back as the original node `src` points at */
+  math?: boolean
 }
 
 export interface PParaSpec {

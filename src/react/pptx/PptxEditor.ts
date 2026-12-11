@@ -4,7 +4,7 @@ import type { DocumentClient } from '../../core/worker/client'
 import { ordered, RichInput, type ReplaceOpts, type RichHost } from '../edit/input'
 import { collapsed, formatRange, normalize, plen, runAt, type RRun, type Sel } from '../edit/rich'
 
-type RunStyle = Omit<TRun, 'text' | 'br' | 'fld' | 'src' | 'href'>
+type RunStyle = Omit<TRun, 'text' | 'br' | 'fld' | 'src' | 'href' | 'math'>
 
 export interface EPara {
   runs: RRun[]
@@ -46,7 +46,11 @@ const styleOf = (r: TRun): RunStyle => ({ sz: r.sz, spc: r.spc, b: r.b, i: r.i, 
 
 function toEdit(p: TPara): EPara {
   const runs: RRun[] = p.runs.map((r) =>
-    r.fld ? { t: 'fld', text: r.text, s: styleOf(r), src: r.src } : { t: 'text', text: r.br ? '\n' : r.text, s: styleOf(r), src: r.src },
+    r.math
+      ? { t: 'math', text: r.text, s: styleOf(r), src: r.src, formula: r.math }
+      : r.fld
+        ? { t: 'fld', text: r.text, s: styleOf(r), src: r.src }
+        : { t: 'text', text: r.br ? '\n' : r.text, s: styleOf(r), src: r.src },
   )
   return { runs: normalize(runs), base: p, algn: p.algn, k: p.k }
 }
@@ -69,7 +73,13 @@ export function toTPara(p: EPara, num = 0): TPara {
     indent: hang ? -hang : p.base.indent,
     lnPct: p.pp?.lnPct ?? p.base.lnPct,
     algn: p.algn,
-    runs: p.runs.map((r) => (r.t === 'fld' ? { ...(r.s as RunStyle), text: r.text ?? '', fld: true } : { ...(r.s as RunStyle), text: r.text ?? '' })) as TRun[],
+    runs: p.runs.map((r) =>
+      r.t === 'fld'
+        ? { ...(r.s as RunStyle), text: r.text ?? '', fld: true }
+        : r.t === 'math'
+          ? { ...(r.s as RunStyle), text: r.text ?? '', math: r.formula }
+          : { ...(r.s as RunStyle), text: r.text ?? '' },
+    ) as TRun[],
   }
 }
 
@@ -281,7 +291,11 @@ export class PptxEditor implements RichHost<EPara> {
         algn: p.algnSet ? p.algn : undefined,
         ...p.pp,
         runs: p.runs.map((r) =>
-          r.t === 'fld' ? { text: '', src: r.src as [number, number], fld: true } : { text: r.text ?? '', src: r.src as [number, number] | undefined, set: r.d as PRunSet | undefined },
+          r.t === 'fld'
+            ? { text: '', src: r.src as [number, number], fld: true }
+            : r.t === 'math'
+              ? { text: '', src: r.src as [number, number], math: true }
+              : { text: r.text ?? '', src: r.src as [number, number] | undefined, set: r.d as PRunSet | undefined },
         ),
       }))
       this.commits.push({ slide: this.slide, sid: this.sid, cell: this.cell, specs, step: this.step })

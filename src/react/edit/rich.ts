@@ -2,6 +2,8 @@
  * Pure run-level text operations shared by the DOCX and PPTX editors.
  * A run is either text ({ t: 'text', text }) or an atomic object counting as one character.
  */
+import type { MathRef } from '../../core/pptx/types'
+
 export interface RRun {
   t: string
   text?: string
@@ -16,6 +18,8 @@ export interface RRun {
   tc?: object
   /** source run properties beyond the style (DOCX): runs that differ in it stay apart */
   rp?: string
+  /** an Office Math equation of a slide (PPTX): an atomic object, its `text` its linear form */
+  formula?: MathRef
 }
 
 export interface Pos {
