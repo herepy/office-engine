@@ -462,6 +462,13 @@
 .de-math mtable[columnspacing='0em 2em'] > mtr > mtd { padding-left: 0; padding-right: 0; }
 .de-math mtable[columnspacing='0em 2em'] > mtr > mtd[columnalign='right']:not(:first-child) { padding-left: 2em; }
 .de-math mtable[columnspacing='1em'] > mtr > mtd + mtd { padding-left: 1em; }
+/* a slide's Office Math: the browser's MathML, in the run's size and colour, inside the shape's box */
+.de-txt .de-math { white-space: normal; text-indent: 0; }
+.de-txt .de-math math { font-size: inherit; color: inherit; }
+.de-txt.de-math-block { overflow: hidden; }
+.de-txt.de-math-block .de-math { width: 100%; }
+.de-txt.de-math-block .de-math math { display: block; margin: 0 auto; max-width: 100%; }
+.de-txt .de-math-text { white-space: pre; }
 
 /* ---------------------------------------------------------------- xlsx */
 .de-xlsx {

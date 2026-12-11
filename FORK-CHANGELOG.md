@@ -1,5 +1,36 @@
 # Fork changelog
 
+## 0.20.0-workaide.9
+
+- The standalone worker (`dist/office-engine.worker.js`) is one file again: its lazy chunks (MathJax among them) are
+  inlined. A host serves that worker by itself (workaide does), so a chunk left beside it would never be fetched and a
+  display formula would quietly fall back to its linear text in the worker-rendered preview.
+- A formula is drawn in the size and colour its own `a:rPr` names (the first one inside the equation), not in the
+  paragraph's default: a 30 pt green display formula on a dark card is drawn that way, not 18 pt black.
+- Cost: the worker is ~3.4 MB (~1.1 MB gzip) instead of 1.8 MB plus a 1.4 MB chunk; it loads when a document opens.
+- Known limits: the library build (`engine.js`, `core.js`) still splits the same chunks, which its host serves as usual.
+
+## 0.20.0-workaide.8
+
+- PPTX Office Math (`a14:m`, the equation PowerPoint keeps in an `mc:Choice`) is read: a run of a paragraph becomes a
+  `TRun.math` object (`text` its linear form, `mathml` what the views draw, `display`, `key`), and a shape that holds one
+  formula and nothing else gets `TextBody.blockMath`. The OMML is never rewritten: the file keeps it as it was.
+- `src/core/math/omml-read.ts` maps OMML to MathML (fractions, scripts, radicals, n-ary operators, delimiters, accents,
+  bars, group characters, limits, functions, matrices, equation arrays, boxes, phantoms); an unknown element is taken
+  for its content with a warning, a structure with no `m:oMath` is not drawn and the linear text is shown instead.
+  `src/core/math/linear.ts` holds the linear form (`docx/omml.ts` re-exports it, DOCX unchanged).
+- The DOM draws a formula with the browser's MathML (view mode) and its linear text as an atomic object in the editor;
+  `pptx.svg` lays a display formula out with MathJax (`core/draw/math.ts`, loaded on first use, font cache off) and
+  converts the SVG to drawing commands. The inline form stays linear text in SVG pages, as PowerPoint's fallback does.
+- A text edit keeps formulas: `setText` counts an `mc:AlternateContent` holding an equation as one run (the same
+  counting the parser does), clones the original node back, and leaves a paragraph whole if its formula node cannot be
+  found. Formulas in table cells take the same path.
+- `mathjax-full` is a devDependency; Vite bundles it into a lazily loaded chunk. A build without it (or a formula it
+  cannot read) falls back to the linear text, without an error.
+- Known limits: inline formulas are linear text in an SVG page (not typeset); group rotation / flipping and other PPTX
+  constructs are untouched; `m:sPre` is approximated; MathML Core coverage decides how complex constructs look in the
+  DOM; adding or deleting a formula is not offered (a formula is deleted as an object, by removing its run).
+
 ## 0.20.0-workaide.7
 
 - A run set in bold on a face that has no bold file is drawn bold in an SVG page. `measureRun` already marks such a run
@@ -24,15 +55,6 @@
   write-back clones the original `rPr`, so an edit never drops it.
 - Known limits: kerning and ligatures in an SVG page still depend on the rasterizer's own shaping; `RunStyle` has no
   letter spacing for DOCX, whose `spacing` is applied in the React view only.
-
-## 0.20.0-workaide.5
-
-- A run can name up to three typefaces (`a:latin`, `a:ea`, `a:cs`). The CSS `font-family` list for a run used to carry
-  only its Latin face, so Chinese text fell back to a family without the glyphs and was measured at Helvetica's
-  advances. The list now names all three in that order, first family that has the character wins, exactly as a
-  browser sets it.
-- `theme.ts` exposes the same ordered list for theme-level fonts, so runs that inherit their typeface and the page
-  default resolve to the same families the run-level path produces.
 
 ## 0.20.0-workaide.4
 
