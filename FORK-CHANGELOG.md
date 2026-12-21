@@ -1,5 +1,13 @@
 # Fork changelog
 
+## 0.20.0-workaide.10
+
+- Replacing a non-collapsed selection in the editor keeps the character formatting of the run where the selection
+  starts (font, size, bold, etc.) instead of falling back to the paragraph mark's default format. Whole-paragraph
+  replacement, multi-line replace/paste (`opInsertRuns`), and selections across runs or paragraphs all keep that look.
+- Pending toolbar formatting still wins over the inherited run style; tracked-change and comment marks are not carried
+  over to the new text.
+
 ## 0.20.0-workaide.9
 
 - The standalone worker (`dist/office-engine.worker.js`) is one file again: its lazy chunks (MathJax among them) are

@@ -182,10 +182,10 @@ export function linkSpan(runs: RRun[], o: number): [number, number] | null {
   return [at[i].a, at[j].b]
 }
 
-export function insertText<R extends RRun>(runs: R[], o: number, text: string, style?: Partial<R>, fallback?: Partial<R>): R[] {
+export function insertText<R extends RRun>(runs: R[], o: number, text: string, style?: Partial<R>, fallback?: Partial<R>, inherit?: Partial<R>): R[] {
   if (!text) return runs
   const [l, r] = splitRuns(runs, o)
-  const base = runAt(runs, o)
+  const base = inherit ?? runAt(runs, o)
   let run = { t: 'text', ...(base ?? fallback ?? {}), ...(style ?? {}), text } as R
   // the look of the neighbouring run, not its tracked change: tracking marks new text itself
   if (!style?.tc) delete run.tc

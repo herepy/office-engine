@@ -117,19 +117,44 @@ function planAt(host: RichHost, sel: Sel): Plan<RichPara> | null {
   return p ? { pas: [sel.a.pa], paras: [p], at: sel.a } : null
 }
 
+/** The look of the run a non-collapsed selection starts in, before its text is removed: replacement text keeps it. */
+function styleAtSelectionStart(host: RichHost, sel: Sel): Partial<RRun> | undefined {
+  if (collapsed(sel)) return undefined
+  const [start] = ordered(host, sel)
+  const p = host.para(start.pa)
+  const run = p && runAt(p.runs, start.o)
+  if (!run) return undefined
+  // the look of the run, not its text, tracked change or comment marks (those follow the new text)
+  const { t: _t, text: _text, tc: _tc, cm: _cm, ...style } = run
+  return style
+}
+
+/** `base` with pending formatting `style` applied over it: nested style records merge, `style` wins. */
+function overlayRunStyle(base: Partial<RRun> | undefined, style: Partial<RRun> | undefined): Partial<RRun> | undefined {
+  if (!base && !style) return undefined
+  const { t: _t, text: _text, cm: _cm, ...rest } = base ?? {}
+  const out: Partial<RRun> = { ...rest, ...(style ?? {}) }
+  if (style?.s && base?.s) out.s = { ...base.s, ...style.s }
+  if (style?.d || base?.d) out.d = { ...(base?.d ?? {}), ...(style?.d ?? {}) }
+  if (out.d && !Object.keys(out.d).length) delete out.d
+  if (!style?.tc) delete out.tc
+  return out
+}
+
 /**
  * Inserts runs at the selection; `lines[i]` (i > 0) start new paragraphs.
  * `props[i]` can adjust the paragraph created for line i (e.g. heading style from pasted HTML).
  */
 export function opInsertRuns(host: RichHost, sel: Sel, lines: RRun[][], opts: ReplaceOpts = {}, props?: ((p: RichPara) => RichPara)[]) {
+  const inherited = styleAtSelectionStart(host, sel)
   const plan = planAt(host, sel)
   if (!plan) return
   const p = plan.paras[0]
   const o = plan.at.o
   const [left, right] = splitRuns(p.runs, o)
-  const near = runAt(p.runs, o) ?? (host.defaultRun?.(p) as RRun | undefined)
+  const near = inherited ?? runAt(p.runs, o) ?? (host.defaultRun?.(p) as RRun | undefined)
   // the look of the neighbouring run, not its tracked change
-  const fallback = near?.tc ? (({ tc: _tc, ...rest }) => rest as RRun)(near) : near
+  const fallback = near ? (({ tc: _tc, ...rest }) => rest as RRun)(near) : undefined
   // pasted runs join the comment threads covering both sides of the paste, nothing else
   const cm = marksAt(p.runs, o)
   const fill = (runs: RRun[]) => runs.map((r) => withMarks(r.t === 'text' && !r.s && fallback ? { ...fallback, ...r, s: fallback.s, src: fallback.src } : r, cm))
@@ -154,6 +179,7 @@ export function opInsertRuns(host: RichHost, sel: Sel, lines: RRun[][], opts: Re
 }
 
 export function opInsert(host: RichHost, sel: Sel, text: string, opts?: ReplaceOpts) {
+  const inherited = styleAtSelectionStart(host, sel)
   const plan = planAt(host, sel)
   if (!plan) return
   const style = host.pendingStyle?.()
@@ -164,11 +190,11 @@ export function opInsert(host: RichHost, sel: Sel, text: string, opts?: ReplaceO
   if (lines.length === 1 || opts?.label === 'linebreak' || host.keepsLines?.(p)) {
     // (a code block keeps pasted lines as its own)
     const t = lines.length > 1 ? lines.join('\n') : text
-    const runs = insertText(p.runs, o, t, style, host.defaultRun?.(p))
+    const runs = insertText(p.runs, o, t, style, host.defaultRun?.(p), inherited)
     host.replace(plan.pas, [host.withRuns(p, runs)], caret({ pa: plan.at.pa, o: o + t.length }), { label: 'type', ...opts })
     return
   }
-  const base = (style ? { ...(runAt(p.runs, o) ?? host.defaultRun?.(p) ?? {}), ...style } : undefined) as RRun | undefined
+  const base = style ? overlayRunStyle(inherited ?? runAt(p.runs, o) ?? host.defaultRun?.(p), style) : undefined
   opInsertRuns(host, sel, lines.map((l) => (l ? [{ ...(base ?? {}), t: 'text', text: l } as RRun] : [])), opts)
 }
 
