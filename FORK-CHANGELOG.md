@@ -1,5 +1,12 @@
 # Fork changelog
 
+## 0.20.0-workaide.11
+
+- PPTX preview page tracking reaches the last slide in narrow, tall previews (and small zoom levels) where a centered
+  slide is clamped to the bottom of the scroll range: the bottom of the scroll area reads as the last page, the top as
+  the first, and explicit `gotoPage` / PageDown navigation keeps its requested page at any viewport ratio or zoom.
+- Manually scrolling away, resizing or zooming clears the explicit page request and returns to position-based tracking.
+
 ## 0.20.0-workaide.10
 
 - Replacing a non-collapsed selection in the editor keeps the character formatting of the run where the selection

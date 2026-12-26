@@ -599,6 +599,53 @@ describe('controller and headless mode', () => {
     expect(v.errors).toEqual([])
   })
 
+  test('pptx: navigation keeps every page, including the last, in a narrow tall viewer at any zoom', async () => {
+    const v = await viewer({ controller: true, src: 'samples/sample.pptx', headless: true }, { viewport: { width: 400, height: 600 } })
+    const { page } = v
+    await until(v, "s.kind === 'pptx' && s.page && s.page.count === 5")
+    const go = async (n: number) => {
+      await page.evaluate((n) => window.__ctl.gotoPage(n), n)
+      await until(v, `s.page.current === ${n}`)
+    }
+    const scrollTo = async (top: 'top' | 'bottom') => {
+      await page.locator('.de-scroll').evaluate((el, top) => {
+        el.scrollTop = top === 'top' ? 0 : el.scrollHeight
+      }, top)
+    }
+
+    // 0.4/0.25: slides smaller than the viewport height, the last one centred past the bottom clamp
+    // 0.1: the whole deck fits, so every request shares the only scroll position
+    // 0.7: a normal ratio, where the reading line alone still has to agree
+    for (const zoom of [0.4, 0.25, 0.1, 0.7]) {
+      await page.evaluate((z) => window.__ctl.setZoom(z), zoom)
+      await until(v, `s.zoom && Math.abs(s.zoom.effective - ${zoom}) < 1e-6`)
+      for (let n = 1; n <= 5; n++) {
+        await go(n)
+        expect(await state(v).then((s) => s.outline!.items.findIndex((i) => i.current))).toBe(n - 1)
+      }
+    }
+
+    // resting scroll positions: top is the first page, bottom is the last; a manual scroll clears the request
+    await page.evaluate(() => window.__ctl.setZoom(0.4))
+    await until(v, 's.zoom && Math.abs(s.zoom.effective - 0.4) < 1e-6')
+    await go(2)
+    await scrollTo('top')
+    await until(v, 's.page.current === 1')
+    await scrollTo('bottom')
+    await until(v, 's.page.current === 5')
+
+    // keyboard navigation follows the same page state
+    await go(1)
+    await page.locator('.de-scroll').focus()
+    for (let n = 2; n <= 5; n++) {
+      await page.keyboard.press('PageDown')
+      await until(v, `s.page.current === ${n}`)
+    }
+    await page.keyboard.press('PageUp')
+    await until(v, 's.page.current === 4')
+    expect(v.errors).toEqual([])
+  })
+
   test('with chrome: the controller still follows the view', async () => {
     const v = await viewer({ controller: true, src: 'samples/sample.docx' })
     const { page } = v

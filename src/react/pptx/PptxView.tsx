@@ -17,6 +17,7 @@ import { PptxEditor } from './PptxEditor'
 import { PptxToolbar, type AlignTo, type Arrange, type Rotate, type SlideCmd } from './PptxToolbar'
 import { ContextMenu, MOD, type MenuItem } from '../common/ContextMenu'
 import { Presenter } from './Presenter'
+import { clampPptxPage, pptxPageAtScroll, pptxScrollTopForPage } from './pageScroll'
 import { Icon, pickFiles } from '../edit/Toolbar'
 import { SlideView, type SlideEditing } from './Slide'
 import { publishLocal, registerHost } from '../../collab/hosts'
@@ -233,6 +234,9 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   const [rootRef, rootSize] = useSize<HTMLDivElement>()
   const [scrollRef, size] = useSize<HTMLDivElement>()
   const scroll = useScroll(scrollRef)
+  /** the page a `go(i)` asked for, kept while the layout and the scroll position are still that navigation's */
+  const [nav, setNav] = useState<{ page: number; y: number; count: number; pitch: number; height: number } | null>(null)
+  const navRef = useRef<{ page: number; y: number; count: number; pitch: number; height: number } | null>(null)
   const thumbRef = useRef<HTMLDivElement>(null)
   const thumbScroll = useScroll(thumbRef)
   const [zoom, setZoom] = useState<Zoom>(initialZoom)
@@ -275,7 +279,32 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   const left = Math.max(PAD, (totalW - slideW) / 2)
   const first = Math.max(0, Math.floor((scroll.y - PAD) / pitch) - 1)
   const last = Math.min(meta.count - 1, Math.floor((scroll.y + size.h) / pitch) + 1)
-  const current = Math.min(meta.count - 1, Math.max(0, Math.floor((scroll.y + size.h / 3 - PAD) / pitch)))
+  const navValid = nav !== null && meta.count > 0 && nav.count === meta.count && nav.pitch === pitch && nav.height === size.h
+  const current = navValid
+    ? clampPptxPage(nav.page, meta.count)
+    : pptxPageAtScroll(scroll.y, size.h, meta.count, slideH, PAD, GAP)
+
+  // a scroll away from what `go` set (the user, a restore, a collaborator's slide move) gives the page back to the position
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = () => {
+      const p = navRef.current
+      if (p && Math.abs(el.scrollTop - p.y) > 1) {
+        navRef.current = null
+        setNav(null)
+      }
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [scrollRef])
+  useEffect(() => {
+    const p = navRef.current
+    if (p && (p.count !== meta.count || p.pitch !== pitch || p.height !== size.h)) {
+      navRef.current = null
+      setNav(null)
+    }
+  }, [meta.count, pitch, size.h])
 
   // thumbnails
   const tScale = (THUMB_W - 46) / meta.w
@@ -777,8 +806,14 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
   }
 
   const go = (i: number) => {
+    if (meta.count <= 0) return
+    const page = clampPptxPage(i, meta.count)
+    const target = pptxScrollTopForPage(page, size.h, meta.count, slideH, PAD, GAP)
     const el = scrollRef.current
-    if (el) el.scrollTop = PAD + Math.max(0, Math.min(meta.count - 1, i)) * pitch - Math.max(0, (size.h - slideH) / 2)
+    if (el) el.scrollTop = target
+    const pin = { page, y: el ? el.scrollTop : target, count: meta.count, pitch, height: size.h }
+    navRef.current = pin
+    setNav(pin)
   }
 
   // ---- controller: zoom, slide, the slides as the outline, undo, slideshow ----
@@ -854,6 +889,10 @@ export function PptxView({ client, onStatus, initialZoom = 'fit', thumbnails = t
     }
     const el = scrollRef.current
     if (!el) return
+    if (navRef.current) {
+      navRef.current = null
+      setNav(null)
+    }
     const slide = Math.max(0, Math.min(meta.count - 1, Math.floor(state.slide)))
     el.scrollTop = Math.max(0, PAD + slide * pitch + Math.max(0, state.offsetY))
     restoreRef.current = null
